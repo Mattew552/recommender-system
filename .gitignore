@@ -1,0 +1,19 @@
+# Данные проекта
+/data/
+
+# Виртуальные окружения
+/.venv/
+/venv/
+/.agents
+/.aws
+/.codex
+
+# Кеши Python и Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Локальные настройки окружения
+/.env
+/.env.*
+!/.env.example
