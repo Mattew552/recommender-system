@@ -10,7 +10,7 @@
 python -m pip install -r requirements.txt
 ```
 
-Команда `download` загружает исходные отзывы выбранной категории. Загрузка записывается во временный файл `.jsonl.part`, который после успеха переименовывается в `.jsonl`. Готовый локальный исходник переиспользуется. [Официальный каталог Amazon Reviews 2023](https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023/tree/main/raw/review_categories)
+Команда `download` загружает исходные отзывы выбранной категории. Загрузка записывается во временный файл `.jsonl.part`, который после успеха переименовывается в `.jsonl`. При обрыве связи загрузчик повторяет запрос и докачивает файл с сохранённой позиции, если сервер подтверждает ту же версию файла. Если попытки исчерпаны, сохраните файлы `.part` и `.part.meta` и повторите команду `download`. Готовый локальный исходник переиспользуется. [Официальный каталог Amazon Reviews 2023](https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023/tree/main/raw/review_categories)
 
 ```bash
 python -m pipeline.main download --dataset All_Beauty
