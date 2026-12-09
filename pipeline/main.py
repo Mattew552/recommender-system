@@ -1,0 +1,91 @@
+"""Командная строка пайплайна подготовки данных."""
+
+import argparse
+from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import polars as pl
+
+from .download import DATASETS, download, find_source
+from .split import SPLIT_NAMES, split
+from .transform import transform
+
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def format_timestamp(timestamp: int) -> str:
+    utc = EPOCH + timedelta(milliseconds=timestamp)
+    return f"{timestamp} ({utc.isoformat(timespec='milliseconds')})"
+
+
+def print_quality(dataset: str, report: dict[str, int]) -> None:
+    print(
+        f"{dataset}: исходных строк {report['raw_rows']}, "
+        f"некорректных {report['removed_invalid']}, "
+        f"дублей {report['removed_duplicates']}, событий {report['clean_rows']}."
+    )
+
+
+def print_splits(dataset: str, cutoffs: dict[str, int], summary: pl.DataFrame) -> None:
+    print(f"{dataset}: границы valid, test и конец наблюдений (UTC)")
+    for name, timestamp in cutoffs.items():
+        print(f"  {name} = {format_timestamp(timestamp)}")
+    for row in summary.iter_rows(named=True):
+        print(
+            f"  {row['split']}: строк {row['events']}, положительных {row['positives']}, "
+            f"min timestamp {format_timestamp(row['min_timestamp'])}, "
+            f"max timestamp {format_timestamp(row['max_timestamp'])}"
+        )
+
+
+def run(dataset: str, source: Path, output_dir: Path) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output_dir) as temp_dir:
+        work = Path(temp_dir)
+        report = transform(source, work / "events.parquet")
+        print_quality(dataset, report)
+        cutoffs, summary = split(work / "events.parquet", work)
+        for name in ("events", *SPLIT_NAMES):
+            staged = work / f"{name}.parquet"
+            staged.replace(output_dir / staged.name)
+    print_splits(dataset, cutoffs, summary)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Подготовка данных Amazon Reviews 2023")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for command, help_text in (
+        ("download", "Скачать исходные отзывы"),
+        ("transform", "Очистить локальные отзывы"),
+        ("split", "Разделить готовый events.parquet"),
+        ("run", "Очистить локальные отзывы и разделить события"),
+    ):
+        subparser = commands.add_parser(command, help=help_text)
+        subparser.add_argument("--dataset", required=True, choices=DATASETS)
+        subparser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="Каталог данных")
+
+    args = parser.parse_args()
+    output_dir = args.data_dir / "processed" / args.dataset
+    events_path = output_dir / "events.parquet"
+
+    try:
+        if args.command == "download":
+            print(download(args.dataset, args.data_dir))
+        elif args.command == "split":
+            cutoffs, summary = split(events_path, output_dir)
+            print_splits(args.dataset, cutoffs, summary)
+        else:
+            source = find_source(args.dataset, args.data_dir)
+            if args.command == "transform":
+                print_quality(args.dataset, transform(source, events_path))
+            else:
+                run(args.dataset, source, output_dir)
+    except (OSError, ValueError, RuntimeError, HTTPException, pl.exceptions.PolarsError) as error:
+        parser.exit(1, f"Ошибка: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
