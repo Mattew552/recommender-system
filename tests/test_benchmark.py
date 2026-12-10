@@ -13,6 +13,7 @@ from pipeline.models.als import ALS, ALSParams
 from pipeline.models.common import load_training, recommend, recommendation_frame
 from pipeline.models.item_knn import ItemKNN, cosine_graph
 from pipeline.models.top_popular import TopPopular
+from pipeline.report import positive_train_presence, user_funnel
 
 
 def interactions(rows):
@@ -104,3 +105,30 @@ class BenchmarkTests(TestCase):
         )
         selection = json.loads((output / "selection.json").read_text())
         self.assertEqual(selection["selected"]["ALS"]["factors"], 2)
+
+    def test_user_losses_are_attributed_to_history_core_or_catalog(self):
+        test_path = self.directory / "test.parquet"
+        interactions([
+            ("u1", "c", True), ("u2", "e", True),
+            ("u5", "c", True), ("u7", "z", True),
+        ]).write_parquet(test_path)
+        fold = read_evaluation(self.train_path, test_path, self.train, train_catalog=5)
+        train_users, positive_users, positive_items = positive_train_presence(
+            self.train_path, {"test": fold}
+        )
+        self.assertEqual(train_users, 6)
+        self.assertEqual(
+            user_funnel(fold, self.train, positive_users, positive_items),
+            {
+                "novel_positive_users": 4,
+                "users_with_train_history": 3,
+                "users_with_positive_train_history": 3,
+                "users_in_core": 2,
+                "users_with_relevant_core_items": 1,
+                "lost_to_cold_start": 1,
+                "lost_without_positive_history": 0,
+                "lost_to_core_user_filter": 1,
+                "lost_to_core_item_catalog": 1,
+                "users_available_at_n1": 3,
+            },
+        )

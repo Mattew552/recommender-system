@@ -80,12 +80,13 @@ def main() -> None:
         ("run", "Очистить локальные отзывы и разделить события"),
         ("core", "Построить n-core из train.parquet"),
         ("benchmark", "Подобрать настройки на valid и оценить модели"),
+        ("report", "Построить диагностику пользователей и графики benchmark"),
     ):
         subparser = commands.add_parser(command, help=help_text)
         subparser.add_argument("--dataset", required=True, choices=DATASETS)
         subparser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="Каталог данных")
 
-        if command in {"core", "benchmark"}:
+        if command in {"core", "benchmark", "report"}:
             subparser.add_argument("--n-core", type=positive_int, default=5)
         if command == "benchmark":
             subparser.add_argument("--k", type=positive_int, nargs="+", default=[10, 20])
@@ -125,6 +126,11 @@ def main() -> None:
             )
             core_dir = output_dir / "core" / f"n{args.n_core}"
             print(run_benchmark(output_dir, core_dir, args.n_core, params, args.valid_only))
+        elif args.command == "report":
+            from .report import build_report
+
+            core_dir = output_dir / "core" / f"n{args.n_core}"
+            print(build_report(output_dir, core_dir, args.dataset, args.n_core))
         elif args.command == "split":
             cutoffs, summary = split(events_path, output_dir)
             print_splits(args.dataset, cutoffs, summary)
