@@ -97,7 +97,12 @@ def main() -> None:
             subparser.add_argument("--als-seed", type=int, default=42)
             subparser.add_argument("--threads", type=positive_int, default=8)
             subparser.add_argument("--batch-size", type=positive_int, default=64)
-            subparser.add_argument("--valid-only", action="store_true", help="Не открывать test")
+            stage = subparser.add_mutually_exclusive_group()
+            stage.add_argument("--valid-only", action="store_true", help="Не открывать test")
+            stage.add_argument(
+                "--selection-dir", type=Path,
+                help="Оценить test с параметрами из сохранённого отчёта valid",
+            )
 
     args = parser.parse_args()
     output_dir = args.data_dir / "processed" / args.dataset
@@ -125,7 +130,7 @@ def main() -> None:
                 als_seed=args.als_seed, threads=args.threads, batch_size=args.batch_size,
             )
             core_dir = output_dir / "core" / f"n{args.n_core}"
-            print(run_benchmark(output_dir, core_dir, args.n_core, params, args.valid_only))
+            print(run_benchmark(output_dir, core_dir, args.n_core, params, args.valid_only, args.selection_dir))
         elif args.command == "report":
             from .report import build_report
 

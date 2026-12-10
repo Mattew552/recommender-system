@@ -1,9 +1,10 @@
 """Подбор параметров на valid и однократная оценка выбранных моделей на test."""
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from shutil import copyfile
 from tempfile import TemporaryDirectory
 
 import polars as pl
@@ -25,9 +26,9 @@ from .models.top_popular import TopPopular
 
 @dataclass(frozen=True)
 class BenchmarkParams:
-    ks: tuple[int, ...] = (10, 20)
-    knn_neighbors: tuple[int, ...] = (32, 64)
-    als_factors: tuple[int, ...] = (16, 32)
+    ks: Sequence[int] = (10, 20)
+    knn_neighbors: Sequence[int] = (32, 64)
+    als_factors: Sequence[int] = (16, 32)
     als_regularization: float = 0.1
     als_iterations: int = 10
     als_seed: int = 42
@@ -58,7 +59,7 @@ def candidates(
 
 
 def score(
-    model: Generator, train: TrainingData, fold: Evaluation, ks: tuple[int, ...]
+    model: Generator, train: TrainingData, fold: Evaluation, ks: Sequence[int]
 ) -> tuple[Recommendations, list[dict]]:
     results = recommend(model, train, fold.histories, max(ks))
     return results, [metrics(fold, results, k) for k in ks]
@@ -66,7 +67,7 @@ def score(
 
 def select_model(
     proposals: Iterable[tuple[Generator, dict]], train: TrainingData, valid: Evaluation,
-    ks: tuple[int, ...],
+    ks: Sequence[int],
 ) -> tuple[Generator, dict, Recommendations, list[dict]]:
     best_score = float("-inf")
     best = None
@@ -87,9 +88,23 @@ def select_model(
     return model, config, results, trials
 
 
+def fit_selected_models(train: TrainingData, params: BenchmarkParams, selected: dict) -> dict[str, Generator]:
+    print("Обучение с параметрами из сохранённого valid: TopPopular, ItemKNN", flush=True)
+    graph = cosine_graph(train, max(params.knn_neighbors), params.threads)
+    print("Обучение с параметрами из сохранённого valid: ALS", flush=True)
+    return {
+        TopPopular.name: TopPopular(train),
+        ItemKNN.name: ItemKNN(train, graph, selected[ItemKNN.name]["neighbors"]),
+        ALS.name: ALS(train, ALSParams(**selected[ALS.name]), params.threads, params.batch_size),
+    }
+
+
 def run_benchmark(
-    split_dir: Path, core_dir: Path, n: int, params: BenchmarkParams, valid_only: bool
+    split_dir: Path, core_dir: Path, n: int, params: BenchmarkParams, valid_only: bool,
+    selection_dir: Path | None = None,
 ) -> Path:
+    if valid_only and selection_dir is not None:
+        raise ValueError("Фиксация параметров из сохранённого valid предназначена для оценки на test.")
     train_path = split_dir / "train.parquet"
     core_path = core_dir / "train_core.parquet"
     core_report = json.loads((core_dir / "core.json").read_text(encoding="utf-8"))
@@ -100,10 +115,16 @@ def run_benchmark(
     ):
         raise ValueError("Артефакты ядра не соответствуют текущему train. Запустите core повторно.")
 
+    valid_path = split_dir / "valid.parquet"
+    valid_hash = file_hash(valid_path)
+    if selection_dir is not None:
+        selection = json.loads((selection_dir / "selection.json").read_text(encoding="utf-8"))
+        if selection["n"] != n or selection["core"] != core_report or selection["valid_sha256"] != valid_hash:
+            raise ValueError("Сохранённый выбор параметров относится к другому ядру или valid.")
+        params = BenchmarkParams(**selection["benchmark_parameters"])
+
     train = load_training(core_path)
     catalog = pl.scan_parquet(train_path).select(pl.col("item_id").n_unique()).collect().item()
-    valid_path = split_dir / "valid.parquet"
-    valid = read_evaluation(train_path, valid_path, train, catalog)
     if core_report["status"] != "ok":
         print(f"Статус ядра: {core_report['status']}", flush=True)
 
@@ -111,32 +132,39 @@ def run_benchmark(
     output.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=output) as temp_dir:
         work = Path(temp_dir)
-        selected = {}
-        validation_trials = []
-        validation_frames = []
-        models = {}
-        for name in (TopPopular.name, ItemKNN.name, ALS.name):
-            print(f"Подбор на valid: {name}", flush=True)
-            model, config, results, trials = select_model(candidates(train, name, params), train, valid, params.ks)
-            models[name] = model
-            selected[name] = config
-            validation_trials.extend(trials)
-            validation_frames.append(recommendation_frame(name, results))
+        if selection_dir is not None:
+            selected = selection["selected"]
+            for name in ("selection.json", "valid_metrics.json", "valid_recommendations.parquet"):
+                copyfile(selection_dir / name, work / name)
+            models = fit_selected_models(train, params, selected)
+        else:
+            valid = read_evaluation(train_path, valid_path, train, catalog)
+            selected = {}
+            validation_trials = []
+            validation_frames = []
+            models = {}
+            for name in (TopPopular.name, ItemKNN.name, ALS.name):
+                print(f"Подбор на valid: {name}", flush=True)
+                model, config, results, trials = select_model(candidates(train, name, params), train, valid, params.ks)
+                models[name] = model
+                selected[name] = config
+                validation_trials.extend(trials)
+                validation_frames.append(recommendation_frame(name, results))
 
-        write_json(
-            work / "selection.json",
-            {
-                "n": n,
-                "core": core_report,
-                "valid_sha256": file_hash(valid_path),
-                "selection_metric": f"macro NDCG@{params.ks[0]} on all valid users",
-                "tie_break": "smaller neighbors or factors",
-                "benchmark_parameters": asdict(params),
-                "selected": selected,
-            },
-        )
-        write_json(work / "valid_metrics.json", validation_trials)
-        pl.concat(validation_frames).write_parquet(work / "valid_recommendations.parquet")
+            write_json(
+                work / "selection.json",
+                {
+                    "n": n,
+                    "core": core_report,
+                    "valid_sha256": valid_hash,
+                    "selection_metric": f"macro NDCG@{params.ks[0]} on all valid users",
+                    "tie_break": "smaller neighbors or factors",
+                    "benchmark_parameters": asdict(params),
+                    "selected": selected,
+                },
+            )
+            write_json(work / "valid_metrics.json", validation_trials)
+            pl.concat(validation_frames).write_parquet(work / "valid_recommendations.parquet")
 
         if not valid_only:
             test_path = split_dir / "test.parquet"

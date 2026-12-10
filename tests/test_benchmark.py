@@ -3,6 +3,7 @@ from math import log2, sqrt
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 import polars as pl
 
@@ -132,3 +133,29 @@ class BenchmarkTests(TestCase):
                 "users_available_at_n1": 3,
             },
         )
+
+    def test_test_run_uses_saved_validation_selection(self):
+        params = BenchmarkParams(ks=(2,), knn_neighbors=(3,), als_factors=(2,), als_iterations=2, threads=1)
+        validation = run_benchmark(self.directory, self.core_dir, 2, params, valid_only=True)
+        interactions([("u1", "c", True)]).write_parquet(self.directory / "test.parquet")
+
+        with patch("pipeline.benchmark.select_model", side_effect=AssertionError("unexpected tuning")):
+            output = run_benchmark(
+                self.directory, self.core_dir, 2, BenchmarkParams(),
+                valid_only=False, selection_dir=validation,
+            )
+
+        self.assertEqual((validation / "selection.json").read_bytes(), (output / "selection.json").read_bytes())
+        self.assertEqual(
+            (validation / "valid_metrics.json").read_bytes(), (output / "valid_metrics.json").read_bytes()
+        )
+        final = json.loads((output / "test_metrics.json").read_text())["models"]
+        self.assertEqual([model["metrics"][0]["k"] for model in final], [2, 2, 2])
+        self.assertEqual(final[-1]["parameters"]["factors"], 2)
+
+        interactions([("u2", "d", True)]).write_parquet(self.valid)
+        with self.assertRaisesRegex(ValueError, "другому ядру или valid"):
+            run_benchmark(
+                self.directory, self.core_dir, 2, params,
+                valid_only=False, selection_dir=validation,
+            )
