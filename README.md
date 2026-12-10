@@ -25,7 +25,16 @@ python -m pipeline.main transform --dataset All_Beauty
 python -m pipeline.main split --dataset All_Beauty
 ```
 
-Все подкоманды принимают одну из трёх поддерживаемых категорий и необязательный `--data-dir` для выбора каталога данных. По умолчанию используется `data/` в корне репозитория. Большие исходники обрабатываются потоковыми запросами Polars.
+Все подкоманды принимают одну из поддерживаемых категорий и необязательный `--data-dir` для выбора каталога данных. По умолчанию используется `data/` в корне репозитория. Большие исходники обрабатываются потоковыми запросами Polars.
+
+Для пилотного сравнения с All_Beauty доступна категория `Beauty_and_Personal_Care`. Следующая цепочка скачивает исходник, сохраняет временные выборки и строит 5-core из train.
+
+```bash
+dataset=Beauty_and_Personal_Care
+python -m pipeline.main download --dataset "$dataset" &&
+python -m pipeline.main run --dataset "$dataset" &&
+python -m pipeline.main core --dataset "$dataset" --n-core 5
+```
 
 ## Выходные файлы
 

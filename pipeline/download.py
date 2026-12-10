@@ -9,7 +9,7 @@ from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-DATASETS = ("All_Beauty", "Toys_and_Games", "Books")
+DATASETS = ("All_Beauty", "Toys_and_Games", "Books", "Beauty_and_Personal_Care")
 RETRIES_WITHOUT_PROGRESS = 5
 RETRYABLE_STATUSES = {408, 429, 500, 502, 503, 504}
 REVIEWS_URL = (
