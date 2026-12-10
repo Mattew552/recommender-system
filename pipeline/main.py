@@ -1,9 +1,9 @@
 """Командная строка пайплайна подготовки данных."""
 
 import argparse
-from math import isfinite
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from http.client import HTTPException
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,7 +15,7 @@ from .split import SPLIT_NAMES, split
 from .transform import transform
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
-EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def format_timestamp(timestamp: int) -> str:

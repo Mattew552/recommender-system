@@ -1,14 +1,14 @@
 """Очистка исходных отзывов и запись events.parquet."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import polars as pl
 
 POSITIVE_RATING = 4.0
-MIN_TS = int(datetime(1996, 5, 1, tzinfo=timezone.utc).timestamp() * 1_000)
-MAX_TS = int(datetime(2023, 10, 1, tzinfo=timezone.utc).timestamp() * 1_000)
+MIN_TS = int(datetime(1996, 5, 1, tzinfo=UTC).timestamp() * 1_000)
+MAX_TS = int(datetime(2023, 10, 1, tzinfo=UTC).timestamp() * 1_000)
 
 SOURCE_SCHEMA = {
     "user_id": pl.String,

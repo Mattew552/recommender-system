@@ -11,8 +11,14 @@ import polars as pl
 from .core import file_hash
 from .evaluate import Evaluation, metrics, read_evaluation
 from .models.als import ALS, ALSParams
-from .models.common import Generator, Recommendations, TrainingData, load_training
-from .models.common import recommend, recommendation_frame
+from .models.common import (
+    Generator,
+    Recommendations,
+    TrainingData,
+    load_training,
+    recommend,
+    recommendation_frame,
+)
 from .models.item_knn import ItemKNN, cosine_graph
 from .models.top_popular import TopPopular
 
