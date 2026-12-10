@@ -1,6 +1,7 @@
 """Командная строка пайплайна подготовки данных."""
 
 import argparse
+from math import isfinite
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from pathlib import Path
@@ -62,6 +63,13 @@ def positive_int(value: str) -> int:
     return number
 
 
+def positive_float(value: str) -> float:
+    number = float(value)
+    if not isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("ожидается конечное положительное число")
+    return number
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Подготовка данных Amazon Reviews 2023")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -71,13 +79,24 @@ def main() -> None:
         ("split", "Разделить готовый events.parquet"),
         ("run", "Очистить локальные отзывы и разделить события"),
         ("core", "Построить n-core из train.parquet"),
+        ("benchmark", "Подобрать настройки на valid и оценить модели"),
     ):
         subparser = commands.add_parser(command, help=help_text)
         subparser.add_argument("--dataset", required=True, choices=DATASETS)
         subparser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="Каталог данных")
 
-        if command == "core":
+        if command in {"core", "benchmark"}:
             subparser.add_argument("--n-core", type=positive_int, default=5)
+        if command == "benchmark":
+            subparser.add_argument("--k", type=positive_int, nargs="+", default=[10, 20])
+            subparser.add_argument("--knn-neighbors", type=positive_int, nargs="+", default=[32, 64])
+            subparser.add_argument("--als-factors", type=positive_int, nargs="+", default=[16, 32])
+            subparser.add_argument("--als-regularization", type=positive_float, default=0.1)
+            subparser.add_argument("--als-iterations", type=positive_int, default=10)
+            subparser.add_argument("--als-seed", type=int, default=42)
+            subparser.add_argument("--threads", type=positive_int, default=8)
+            subparser.add_argument("--batch-size", type=positive_int, default=64)
+            subparser.add_argument("--valid-only", action="store_true", help="Не открывать test")
 
     args = parser.parse_args()
     output_dir = args.data_dir / "processed" / args.dataset
@@ -95,6 +114,17 @@ def main() -> None:
                 print(f"{label}: пользователей {sizes['users']}, товаров {sizes['items']}, пар {sizes['pairs']}")
             if report["status"] != "ok":
                 print("Ядро пустое." if report["status"] == "empty" else "Ядро очень маленькое.")
+        elif args.command == "benchmark":
+            from .benchmark import BenchmarkParams, run_benchmark
+
+            params = BenchmarkParams(
+                ks=tuple(dict.fromkeys(args.k)),
+                knn_neighbors=tuple(args.knn_neighbors), als_factors=tuple(args.als_factors),
+                als_regularization=args.als_regularization, als_iterations=args.als_iterations,
+                als_seed=args.als_seed, threads=args.threads, batch_size=args.batch_size,
+            )
+            core_dir = output_dir / "core" / f"n{args.n_core}"
+            print(run_benchmark(output_dir, core_dir, args.n_core, params, args.valid_only))
         elif args.command == "split":
             cutoffs, summary = split(events_path, output_dir)
             print_splits(args.dataset, cutoffs, summary)

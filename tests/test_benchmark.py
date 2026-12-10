@@ -1,0 +1,106 @@
+import json
+from math import log2, sqrt
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+import polars as pl
+
+from pipeline.benchmark import BenchmarkParams, run_benchmark
+from pipeline.core import build_core
+from pipeline.evaluate import metrics, read_evaluation
+from pipeline.models.als import ALS, ALSParams
+from pipeline.models.common import load_training, recommend, recommendation_frame
+from pipeline.models.item_knn import ItemKNN, cosine_graph
+from pipeline.models.top_popular import TopPopular
+
+
+def interactions(rows):
+    return pl.DataFrame(rows, schema=["user_id", "item_id", "is_positive"], orient="row")
+
+
+class BenchmarkTests(TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        positive = [
+            ("u1", "a"), ("u1", "b"),
+            ("u2", "a"), ("u2", "b"), ("u2", "c"),
+            ("u3", "b"), ("u3", "c"), ("u3", "d"),
+            ("u4", "c"), ("u4", "d"),
+            ("u5", "d"), ("u5", "e"), ("u6", "e"),
+        ]
+        self.train_path = self.directory / "train.parquet"
+        interactions([(*pair, True) for pair in positive] + [("u1", "d", False)]).write_parquet(self.train_path)
+        self.core_dir = self.directory / "core"
+        self.core = build_core(self.train_path, self.core_dir, n=2)
+        self.train = load_training(self.core_dir / "train_core.parquet")
+        self.valid = self.directory / "valid.parquet"
+        interactions(
+            [
+                ("u1", "c", True), ("u1", "c", True), ("u1", "x", True),
+                ("u1", "d", True), ("u2", "a", True), ("u7", "z", True),
+                ("u7", "b", False),
+            ]
+        ).write_parquet(self.valid)
+        self.evaluation = read_evaluation(self.train_path, self.valid, self.train, train_catalog=5)
+
+    def test_generators_exclude_all_train_items_and_metrics_match_manual_example(self):
+        self.assertEqual(self.core["iterations"], 3)
+        self.assertEqual(self.evaluation.relevant, {"u1": {"c", "x"}, "u7": {"z"}})
+        self.assertEqual(self.evaluation.available, {"u1": {"c"}})
+        self.assertEqual(self.evaluation.histories["u1"], {"a", "b", "d"})
+        self.assertEqual(set(self.train.user_index), {"u1", "u2", "u3", "u4"})
+
+        graph = cosine_graph(self.train, 3, threads=1)
+        models = (
+            TopPopular(self.train),
+            ItemKNN(self.train, graph, neighbors=3),
+            ALS(self.train, ALSParams(factors=2, iterations=4), threads=1, batch_size=2),
+        )
+        for model in models:
+            with self.subTest(model=model.name):
+                recs = recommend(model, self.train, self.evaluation.histories, k=2)
+                self.assertEqual([item for item, _ in recs["u1"]], ["c"])
+
+                expected_cold = ["b", "c"] if isinstance(model, TopPopular) else []
+                self.assertEqual([item for item, _ in recs["u7"]], expected_cold)
+                for user, items in recs.items():
+                    ids = [item for item, _ in items]
+                    self.assertEqual(len(ids), len(set(ids)))
+                    self.assertFalse(set(ids) & self.evaluation.histories[user])
+
+                report = metrics(self.evaluation, recs, k=2)
+                self.assertEqual(report["all"]["recall"], 0.25)
+                self.assertAlmostEqual(report["all"]["ndcg"], 0.5 / (1 + 1 / log2(3)))
+                self.assertEqual(report["available"], {"users": 1, "pairs": 1, "recall": 1.0, "ndcg": 1.0})
+                self.assertEqual(report["empty_lists"], 0 if expected_cold else 1)
+                self.assertEqual(report["short_lists"], 1 if expected_cold else 2)
+                self.assertEqual(report["coverage"], 0.4 if expected_cold else 0.2)
+                self.assertEqual(
+                    recommendation_frame(model.name, recs).columns,
+                    ["user_id", "item_id", "model", "rank", "score"],
+                )
+
+                if isinstance(model, ItemKNN):
+                    self.assertAlmostEqual(recs["u1"][0][1], 1 / sqrt(6) + 2 / 3)
+                elif isinstance(model, TopPopular):
+                    self.assertEqual(recs["u1"][0][1], 3.0)
+                    self.assertNotIn("d", dict(recommend(model, self.train, {"u5": {"d", "e"}}, 4)["u5"]))
+
+    def test_rank_discount_and_empty_results(self):
+        report = metrics(self.evaluation, {"u1": [("b", 2.0), ("c", 1.0)]}, k=2)
+        self.assertAlmostEqual(report["all"]["ndcg"], 0.5 / (log2(3) + 1))
+        empty = metrics(self.evaluation, {}, k=2)
+        self.assertEqual(empty["all"], {"users": 2, "pairs": 3, "recall": 0.0, "ndcg": 0.0})
+        self.assertEqual(empty["short_lists"], 2)
+        self.assertEqual(empty["coverage"], 0.0)
+
+    def test_validation_can_finish_without_a_test_file(self):
+        params = BenchmarkParams(ks=(2,), knn_neighbors=(3,), als_factors=(2,), als_iterations=2, threads=1)
+        output = run_benchmark(self.directory, self.core_dir, 2, params, valid_only=True)
+        self.assertEqual(
+            {path.name for path in output.iterdir()},
+            {"selection.json", "valid_metrics.json", "valid_recommendations.parquet"},
+        )
+        selection = json.loads((output / "selection.json").read_text())
+        self.assertEqual(selection["selected"]["ALS"]["factors"], 2)
