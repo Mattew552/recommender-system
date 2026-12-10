@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 import polars as pl
 
+from .core import build_core
 from .download import DATASETS, download, find_source
 from .split import SPLIT_NAMES, split
 from .transform import transform
@@ -54,6 +55,13 @@ def run(dataset: str, source: Path, output_dir: Path) -> None:
     print_splits(dataset, cutoffs, summary)
 
 
+def positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("ожидается положительное целое")
+    return number
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Подготовка данных Amazon Reviews 2023")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -62,10 +70,14 @@ def main() -> None:
         ("transform", "Очистить локальные отзывы"),
         ("split", "Разделить готовый events.parquet"),
         ("run", "Очистить локальные отзывы и разделить события"),
+        ("core", "Построить n-core из train.parquet"),
     ):
         subparser = commands.add_parser(command, help=help_text)
         subparser.add_argument("--dataset", required=True, choices=DATASETS)
         subparser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="Каталог данных")
+
+        if command == "core":
+            subparser.add_argument("--n-core", type=positive_int, default=5)
 
     args = parser.parse_args()
     output_dir = args.data_dir / "processed" / args.dataset
@@ -74,6 +86,15 @@ def main() -> None:
     try:
         if args.command == "download":
             print(download(args.dataset, args.data_dir))
+        elif args.command == "core":
+            core_dir = output_dir / "core" / f"n{args.n_core}"
+            report = build_core(output_dir / "train.parquet", core_dir, args.n_core)
+            print(f"{args.dataset}, n={args.n_core}: {report['iterations']} раундов удаления")
+            for label, key in (("До", "before"), ("После", "after")):
+                sizes = report[key]
+                print(f"{label}: пользователей {sizes['users']}, товаров {sizes['items']}, пар {sizes['pairs']}")
+            if report["status"] != "ok":
+                print("Ядро пустое." if report["status"] == "empty" else "Ядро очень маленькое.")
         elif args.command == "split":
             cutoffs, summary = split(events_path, output_dir)
             print_splits(args.dataset, cutoffs, summary)
