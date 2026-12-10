@@ -1,6 +1,6 @@
 # Анализ и модификация методов смешивания кандидатов в двухэтапных рекомендательных системах
 
-В курсовой несколько генераторов независимо отбирают товары. Метод смешивания формирует единый пул с заданным бюджетом уникальных кандидатов, а ранжировщик упорядочивает его. Генераторы оцениваются на категориях `All_Beauty`, `Toys_and_Games` и `Books` из Amazon Reviews 2023.
+В курсовой несколько генераторов независимо отбирают товары. Метод смешивания формирует единый пул с заданным бюджетом уникальных кандидатов, а ранжировщик упорядочивает его. Основное сравнение генераторов проводится на `Beauty_and_Personal_Care`, `Toys_and_Games` и `Books` из Amazon Reviews 2023. Категория `All_Beauty` доступна для отдельных экспериментов с холодным стартом.
 
 ## Подготовка данных
 
@@ -13,21 +13,21 @@ python -m pip install -r requirements.txt
 Команда `download` загружает исходные отзывы выбранной категории. Загрузка записывается во временный файл `.jsonl.part`, который после успеха переименовывается в `.jsonl`. При обрыве связи загрузчик повторяет запрос и докачивает файл с сохранённой позиции, если сервер подтверждает ту же версию файла. Если попытки исчерпаны, сохраните файлы `.part` и `.part.meta` и повторите команду `download`. Готовый локальный исходник переиспользуется. [Официальный каталог Amazon Reviews 2023](https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023/tree/main/raw/review_categories)
 
 ```bash
-python -m pipeline.main download --dataset All_Beauty
+python -m pipeline.main download --dataset Beauty_and_Personal_Care
 ```
 
 Команда `run` использует локальный файл `data/<категория>.jsonl` или `data/<категория>.json` с одним JSON-объектом на строку. Очистку и разбиение можно запустить вместе или по отдельности. `split` читает готовый `events.parquet`, поэтому исходные отзывы для него не нужны.
 
 ```bash
-python -m pipeline.main run --dataset All_Beauty
+python -m pipeline.main run --dataset Beauty_and_Personal_Care
 
-python -m pipeline.main transform --dataset All_Beauty
-python -m pipeline.main split --dataset All_Beauty
+python -m pipeline.main transform --dataset Beauty_and_Personal_Care
+python -m pipeline.main split --dataset Beauty_and_Personal_Care
 ```
 
 Все подкоманды принимают одну из поддерживаемых категорий и необязательный `--data-dir` для выбора каталога данных. По умолчанию используется `data/` в корне репозитория. Большие исходники обрабатываются потоковыми запросами Polars.
 
-Для пилотного сравнения с All_Beauty доступна категория `Beauty_and_Personal_Care`. Следующая цепочка скачивает исходник, сохраняет временные выборки и строит 5-core из train.
+Следующая цепочка для `Beauty_and_Personal_Care` скачивает исходник, сохраняет временные выборки и строит 5-core из train.
 
 ```bash
 dataset=Beauty_and_Personal_Care
@@ -67,22 +67,19 @@ python -m pipeline.main core --dataset "$dataset" --n-core 5
 Начните с готовых `train.parquet`, `valid.parquet` и `test.parquet` для каждой категории. Если их ещё нет, выполните `download` и `run` для нужной категории.
 
 ```bash
-python -m pipeline.main core --dataset All_Beauty
-python -m pipeline.main benchmark --dataset All_Beauty --valid-only
-
-python -m pipeline.main core --dataset All_Beauty --n-core 2
-python -m pipeline.main benchmark --dataset All_Beauty --n-core 2 --valid-only
-python -m pipeline.main benchmark --dataset All_Beauty --n-core 2
-
-for dataset in Toys_and_Games Books; do
+for dataset in Beauty_and_Personal_Care Toys_and_Games Books; do
     python -m pipeline.main core --dataset "$dataset"
-    python -m pipeline.main benchmark --dataset "$dataset"
+    python -m pipeline.main benchmark --dataset "$dataset" --valid-only
+    python -m pipeline.main benchmark --dataset "$dataset" \
+        --selection-dir "data/processed/$dataset/core/n5/validation"
 done
 ```
 
-All_Beauty при n=5 даёт пустое ядро. При n=2 ядро содержит 32 164 пары, и TopPopular дал NDCG@10 = 0,005486 на valid. Для финального сравнения в этой категории использовано n=2. Для Toys_and_Games и Books использовано исходное n=5.
+Во всех трёх категориях основного сравнения используется 5-core. На valid выбраны 32 соседа ItemKNN во всех категориях. Для ALS выбрано 32 фактора в Beauty_and_Personal_Care и 16 в Toys_and_Games и Books. Регуляризация, число итераций и seed одинаковы.
 
-По умолчанию сравниваются K=10 и K=20, по 32 и 64 соседа ItemKNN, 16 и 32 фактора ALS. Параметры выбираются по макро NDCG на первом K из `--k` по всем пользователям valid. При равенстве выбирается меньшее число соседей или факторов. До чтения test параметры фиксируются в `selection.json`. Для исследования другого n используйте `--valid-only`. Регуляризация ALS, число итераций и seed по умолчанию равны 0,1, 10 и 42. Их можно задать через `--als-regularization`, `--als-iterations` и `--als-seed`. Полный список ключей показывает `python -m pipeline.main benchmark --help`.
+В All_Beauty при n=5 ядро оказалось пустым. При n=2 ядро содержит 32 164 пары, но в предыдущем прогоне у всех 74 пользователей с новыми релевантными товарами в test отсутствовала история в train. В Beauty_and_Personal_Care на valid нашлось 132 пользователя, которые входят в 5-core и имеют релевантные товары в его каталоге.
+
+По умолчанию сравниваются K=10 и K=20, по 32 и 64 соседа ItemKNN, 16 и 32 фактора ALS. Параметры выбираются по макро NDCG на первом K из `--k` по всем пользователям valid. При равенстве выбирается меньшее число соседей или факторов. До чтения test параметры фиксируются в `selection.json`. `--selection-dir` читает уже сохранённые результаты valid и обучает выбранные модели с указанными там настройками. Команда проверяет, что исходный train, ядро и valid соответствуют этому отчёту. Для исследования другого n используйте `--valid-only`. Регуляризация ALS, число итераций и seed по умолчанию равны 0,1, 10 и 42. Их можно задать через `--als-regularization`, `--als-iterations` и `--als-seed`. Полный список ключей показывает `python -m pipeline.main benchmark --help`.
 
 ### Файлы эксперимента
 
@@ -106,7 +103,7 @@ All_Beauty при n=5 даёт пустое ядро. При n=2 ядро сод
 После полного benchmark запустите `report` с теми же категорией и n.
 
 ```bash
-python -m pipeline.main report --dataset All_Beauty --n-core 2
+python -m pipeline.main report --dataset Beauty_and_Personal_Care
 python -m pipeline.main report --dataset Toys_and_Games
 python -m pipeline.main report --dataset Books
 ```
