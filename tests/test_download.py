@@ -74,6 +74,19 @@ class DownloadTests(TestCase):
         self.assertEqual(self.target.read_bytes(), b"abcdef")
         self.assertEqual(self.fetch.call_args.args[0].get_header("Range"), "bytes=3-")
 
+    def test_inconsistent_resume_headers_leave_partial_file_intact(self):
+        metadata = self.data / "Books.jsonl.part.meta"
+        self.partial.write_bytes(b"abc")
+        metadata.write_text('"v1"\n6\n')
+        for etag, interval in [('"v1"', "bytes 2-5/6"), ('"v2"', "bytes 3-5/6")]:
+            with self.subTest(etag=etag, interval=interval):
+                self.fetch.return_value = Response(
+                    b"def", status=206, **{"Content-Range": interval, "ETag": etag}
+                )
+                with self.assertRaisesRegex(OSError, "диапазон"):
+                    loader.transfer("https://example.org/reviews", self.partial, metadata)
+                self.assertEqual(self.partial.read_bytes(), b"abc")
+
     def test_replaces_partial_file_when_server_returns_a_new_version(self):
         self.fetch.side_effect = [
             Response(b"abc", **{"Content-Length": "6", "ETag": '"v1"'}),

@@ -49,6 +49,18 @@ def resume_state(partial: Path, metadata: Path) -> tuple[int, str, int]:
     return 0, "", 0
 
 
+def resume_end(response, offset: int, etag: str, total: int) -> int:
+    """Проверить версию и диапазон перед дозаписью. Вернуть правую границу без включения."""
+    content_range = response.getheader("Content-Range", "")
+    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range)
+    if not offset or match is None or response.getheader("ETag") != etag:
+        raise OSError("Сервер вернул непроверяемый диапазон для докачки.")
+    start, end, size = map(int, match.groups())
+    if start != offset or size != total or not start <= end < size:
+        raise OSError(f"Неверный диапазон для докачки: {content_range}")
+    return end + 1
+
+
 def transfer(url: str, partial: Path, metadata: Path) -> bool:
     """Записать тело одного ответа и сообщить, получен ли весь файл."""
     offset, etag, total = resume_state(partial, metadata)
@@ -61,15 +73,8 @@ def transfer(url: str, partial: Path, metadata: Path) -> bool:
 
     with urlopen(Request(url, headers=headers), timeout=60) as response:
         if response.status == 206:
-            content_range = response.getheader("Content-Range", "")
-            match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range)
-            if not offset or match is None or response.getheader("ETag") != etag:
-                raise OSError("Сервер вернул непроверяемый диапазон для докачки.")
-            start, end, size = map(int, match.groups())
-            if start != offset or size != total or not start <= end < size:
-                raise OSError(f"Неверный диапазон для докачки: {content_range}")
+            expected_end = resume_end(response, offset, etag, total)
             mode = "ab"
-            expected_end = end + 1
         elif response.status == 200:
             # При смене версии сервер присылает файл целиком.
             offset = 0
