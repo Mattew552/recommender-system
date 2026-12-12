@@ -38,6 +38,46 @@ def user_funnel(fold: Evaluation, training: TrainingData) -> dict:
     }
 
 
+def read_model_result(folder: Path, window: str) -> tuple[dict, pl.DataFrame]:
+    """Проверить, что таблица метрик соответствует сохранённым настройкам."""
+    selection = folder / "selection.json"
+    selected = json.loads(selection.read_text(encoding="utf-8"))
+    protocol = selected["protocol"]
+    if protocol["model"] != folder.name:
+        raise ValueError(f"{folder}: некорректная модель в selection.json")
+    if window == "test":
+        meta = json.loads((folder / "test.json").read_text(encoding="utf-8"))
+        if meta["selection_sha256"] != file_hash(selection):
+            raise ValueError("Настройки изменились после оценки test")
+        protocol["test_sha256"] = meta["test_sha256"]
+    frame = pl.read_csv(folder / f"{window}_metrics.csv").sort("k")
+    expected = (protocol["dataset"], protocol["core"]["n"], folder.name, window)
+    actual = frame.select("dataset", "n", "model", "window").unique().rows()
+    if actual != [expected] or frame["k"].to_list() != selected["ks"]:
+        raise ValueError(f"{folder}: метрики не соответствуют selection.json и окну {window}")
+    return selected, frame
+
+
+def validation_tables(folders: dict[str, Path]) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Настройки и метрики одной модели по категориям для учебных ноутбуков."""
+    settings, frames = [], []
+    for dataset, folder in folders.items():
+        selected, frame = read_model_result(folder, "valid")
+        protocol = selected["protocol"]
+        if dataset != protocol["dataset"]:
+            raise ValueError(f"В {folder} сохранена другая категория")
+        settings.append({"dataset": dataset, **protocol["core"]["after"], **selected["parameters"]})
+        frames.append(frame)
+    return pl.DataFrame(settings), pl.concat(frames, how="vertical_relaxed")
+
+
+def validation_summary(frame: pl.DataFrame, ks: tuple[int, ...]) -> pl.DataFrame:
+    return frame.filter(pl.col("k").is_in(ks)).select(
+        "dataset", "k", "users", (pl.col("users") - pl.col("empty_lists")).alias("with_list"),
+        "hit_users", (pl.col("recall", "ndcg", "coverage") * 100).round(5).name.suffix("_pct"),
+    )
+
+
 def read_results(directory: Path, window: str = "valid") -> pl.DataFrame:
     """Прочитать только компактные результаты, не открывая датасет и модели."""
     from .tuning import MODELS
@@ -45,17 +85,9 @@ def read_results(directory: Path, window: str = "valid") -> pl.DataFrame:
     frames = []
     baseline = None
     for name in MODELS:
-        folder = directory / name
-        selection = folder / "selection.json"
-        protocol = json.loads(selection.read_text(encoding="utf-8"))["protocol"]
-        if protocol.pop("model") != name:
-            raise ValueError("Некорректная модель в selection.json")
-        if window == "test":
-            meta = json.loads((folder / "test.json").read_text(encoding="utf-8"))
-            if meta["selection_sha256"] != file_hash(selection):
-                raise ValueError("Настройки изменились после оценки test")
-            protocol["test_sha256"] = meta["test_sha256"]
-        frame = pl.read_csv(folder / f"{window}_metrics.csv").sort("k")
+        selected, frame = read_model_result(directory / name, window)
+        protocol = selected["protocol"]
+        protocol.pop("model")
         signature = (protocol, frame.select("k", "users", "pairs", "train_catalog").rows())
         if baseline is not None and signature != baseline:
             raise ValueError("Для сравнения нужны одинаковые данные и K у всех моделей")

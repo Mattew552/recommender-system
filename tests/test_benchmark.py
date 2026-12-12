@@ -28,6 +28,8 @@ from pipeline.report import (
     build_report,
     read_results,
     user_funnel,
+    validation_summary,
+    validation_tables,
 )
 from pipeline.tuning import Search
 
@@ -246,6 +248,18 @@ class BenchmarkTests(TestCase):
                 run_benchmark(job, model="ALS", mode=mode)
         for f, data in saved.items():
             self.assertEqual(f.read_bytes(), data)
+
+    def test_reports_reject_swapped_metrics(self):
+        out = run_benchmark(self.experiment, trials=1, threads=1)
+        folders = {"demo": out / "ALS"}
+        settings, frame = validation_tables(folders)
+        self.assertEqual(settings["dataset"].to_list(), ["demo"])
+        self.assertEqual(validation_summary(frame, (10, 20))["k"].to_list(), [10, 20])
+        (out / "ALS/valid_metrics.csv").write_bytes((out / "ItemKNN/valid_metrics.csv").read_bytes())
+        with self.assertRaisesRegex(ValueError, "метрики не соответствуют"):
+            read_results(out)
+        with self.assertRaisesRegex(ValueError, "метрики не соответствуют"):
+            validation_tables(folders)
 
     def test_fit_and_reload_and_independent_runs(self):
         for name in ("first", "second"):

@@ -1,4 +1,4 @@
-"""Командная строка пайплайна подготовки данных."""
+"""Командная строка подготовки данных и оценки генераторов."""
 
 import argparse
 from datetime import UTC, datetime, timedelta
@@ -64,8 +64,27 @@ def positive_int(value: str) -> int:
     return number
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Подготовка данных Amazon Reviews 2023")
+def add_benchmark_options(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument("--model", choices=MODELS, help="По умолчанию все модели")
+    subparser.add_argument("--k", type=positive_int, nargs="+")
+    subparser.add_argument("--trials", type=positive_int, help="Всего попыток на исследование")
+    subparser.add_argument("--als-factors", nargs="+", type=positive_int, default=Search().factors)
+    subparser.add_argument("--als-seed", type=int, default=42)
+    subparser.add_argument("--threads", type=positive_int, default=8)
+    subparser.add_argument("--batch-size", type=positive_int, default=64)
+    stage = subparser.add_mutually_exclusive_group()
+    subparser.set_defaults(mode="tune")
+    for option, mode, description in (
+        ("--valid-only", "tune", "Подбор на valid (по умолчанию)"),
+        ("--fit-selected", "fit", "Обучить по selection.json без подбора"),
+        ("--load", "load", "Оценить сохранённую модель на valid"),
+        ("--final-test", "test", "Оценить сохранённую модель на test без переобучения"),
+    ):
+        stage.add_argument(option, dest="mode", action="store_const", const=mode, help=description)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Подготовка данных и оценка рекомендаций на Amazon Reviews 2023")
     commands = parser.add_subparsers(dest="command", required=True)
     for command, help_text in (
         ("download", "Скачать исходные отзывы"),
@@ -87,23 +106,12 @@ def main() -> None:
         if command == "report":
             subparser.add_argument("--include-test", action="store_true")
         if command == "benchmark":
-            subparser.add_argument("--model", choices=MODELS, help="По умолчанию все модели")
-            subparser.add_argument("--k", type=positive_int, nargs="+")
-            subparser.add_argument("--trials", type=positive_int, help="Всего попыток на исследование")
-            subparser.add_argument("--als-factors", nargs="+", type=positive_int, default=Search().factors)
-            subparser.add_argument("--als-seed", type=int, default=42)
-            subparser.add_argument("--threads", type=positive_int, default=8)
-            subparser.add_argument("--batch-size", type=positive_int, default=64)
-            stage = subparser.add_mutually_exclusive_group()
-            subparser.set_defaults(mode="tune")
-            for option, mode, description in (
-                ("--valid-only", "tune", "Подбор на valid (по умолчанию)"),
-                ("--fit-selected", "fit", "Обучить по selection.json без подбора"),
-                ("--load", "load", "Оценить сохранённую модель на valid"),
-                ("--final-test", "test", "Оценить сохранённую модель на test без переобучения"),
-            ):
-                stage.add_argument(option, dest="mode", action="store_const", const=mode, help=description)
+            add_benchmark_options(subparser)
+    return parser
 
+
+def main() -> None:
+    parser = build_parser()
     args = parser.parse_args()
     output_dir = args.data_dir / "processed" / args.dataset
     events_path = output_dir / "events.parquet"
