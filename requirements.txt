@@ -7,3 +7,4 @@ tqdm==4.70.1
 matplotlib==3.11.2
 optuna==5.1.0
 ipykernel>=6.29
+ipywidgets>=8,<9

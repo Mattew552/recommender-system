@@ -1,13 +1,13 @@
 """Подбор на valid. Одна база и один набор входных файлов на исследование."""
 
+from __future__ import annotations
+
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import optuna
 import polars as pl
-from optuna.trial import TrialState
-from sqlalchemy.pool import NullPool
 
 from .evaluate import Evaluation, metrics
 from .models.als import ALS, ALSParams
@@ -15,6 +15,9 @@ from .models.common import TrainingData, recommend
 from .models.item_knn import BASE_NEIGHBORS, ItemKNN, Neighborhoods, cosine_graph
 from .models.storage import Model
 from .models.top_popular import TopPopular
+
+if TYPE_CHECKING:
+    import optuna
 
 MODELS = (TopPopular.name, ItemKNN.name, ALS.name)
 MAX_NEIGHBORS = 300
@@ -43,6 +46,9 @@ class Search:
 
 
 def open_study(path: Path, protocol: dict, search: Search) -> optuna.Study:
+    import optuna
+    from sqlalchemy.pool import NullPool
+
     path.parent.mkdir(parents=True, exist_ok=True)
     spec = json.loads(json.dumps({"protocol": protocol, "search": asdict(search)}))
     study = optuna.create_study(
@@ -61,6 +67,8 @@ def open_study(path: Path, protocol: dict, search: Search) -> optuna.Study:
 
 
 def export_trials(study: optuna.Study, path: Path) -> None:
+    from optuna.trial import TrialState
+
     best = study.best_trial.number
     rows = [
         {
@@ -98,6 +106,9 @@ class Trainer:
     def tune(
         self, study: optuna.Study, valid: Evaluation, search: Search, total: int,
     ) -> dict:
+        import optuna
+        from optuna.trial import TrialState
+
         if not valid.relevant:
             raise ValueError("Для подбора нужны новые положительные пары в valid")
         protocol = study.user_attrs["spec"]["protocol"]
