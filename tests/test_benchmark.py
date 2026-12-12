@@ -161,6 +161,8 @@ class BenchmarkTests(TestCase):
             self.assertEqual(f.read_bytes(), data)
         self.assertEqual(read_results(output, "test")["k"].to_list(), [2, 2, 2])
         self.assertTrue((build_report(output, self.experiment.artifacts / "plots", True) / "metrics.png").exists())
+        with self.assertRaisesRegex(ValueError, "те же K"):
+            run_benchmark(self.experiment, mode="load", ks=(3,))
         with self.assertRaisesRegex(ValueError, "Уже есть"):
             run_benchmark(self.experiment, trials=1)
         interactions([("u2", "d", True)]).write_parquet(self.valid)
@@ -174,7 +176,9 @@ class BenchmarkTests(TestCase):
             self.assertTrue((out / "TopPopular" / "selection.json").exists())
         with patch("pipeline.benchmark.Trainer.tune", side_effect=AssertionError):
             run_benchmark(job, model="TopPopular", mode="fit", ks=(1, 2))
-            run_benchmark(job, model="TopPopular", mode="load", ks=(1, 2))
+            run_benchmark(job, model="TopPopular", mode="load", ks=(2, 3))
+            selected = json.loads((out / "TopPopular" / "selection.json").read_text())
+            self.assertEqual(selected["ks"], [2, 3])
         with self.assertRaises(ValueError):
             Experiment("demo", name="../unsafe")
 

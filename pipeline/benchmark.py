@@ -95,6 +95,36 @@ def save_predictions(directory: Path, window: str, name: str, results: dict, fol
         path.replace(target)
 
 
+def read_selections(experiment: Experiment, protocol: dict, names, mode: str, ks):
+    """Проверить все выбранные модели до чтения окна оценки."""
+    selections = {}
+    requested_ks = ks
+    for name in names:
+        directory = experiment.results / name
+        if mode == "tune":
+            if (directory / "selection.json").exists():
+                previous = json.loads((directory / "selection.json").read_text(encoding="utf-8"))
+                if previous["protocol"] != {**protocol, "model": name}:
+                    raise ValueError("Другие входные данные. Укажите новый --experiment.")
+            if (directory / "test_metrics.csv").exists():
+                raise ValueError("Уже есть оценка test. Для нового подбора укажите другой --experiment.")
+            continue
+        selected = json.loads((directory / "selection.json").read_text(encoding="utf-8"))
+        if selected["protocol"] != {**protocol, "model": name}:
+            raise ValueError("Выбранные параметры относятся к другому ядру или valid")
+        if ks is None:
+            ks = tuple(selected["ks"])
+        if tuple(selected["ks"]) != ks:
+            if mode == "test" or (directory / "test_metrics.csv").exists():
+                raise ValueError("Для test нужны те же K, что при фиксации на valid")
+            if requested_ks is None:
+                raise ValueError("Разные значения K у моделей. Задайте общие K через --k.")
+            selected["ks"] = list(ks)
+        selections[name] = selected
+
+    return selections, ks or DEFAULT_KS
+
+
 def run_benchmark(
     experiment: Experiment, *, model: str | None = None, mode: str = "tune",
     ks: tuple[int, ...] | None = None, trials: int | None = None, search: Search = Search(),
@@ -112,27 +142,7 @@ def run_benchmark(
     window = "test" if mode == "test" else "valid"
     names = [model] if model else MODELS
     protocol = experiment.protocol()
-    selections = {}
-    for name in names:
-        directory = experiment.results / name
-        if mode == "tune":
-            if (directory / "selection.json").exists():
-                previous = json.loads((directory / "selection.json").read_text(encoding="utf-8"))
-                if previous["protocol"] != {**protocol, "model": name}:
-                    raise ValueError("Другие входные данные. Укажите новый --experiment.")
-            if (directory / "test_metrics.csv").exists():
-                raise ValueError("Уже есть оценка test. Для нового подбора укажите другой --experiment.")
-            continue
-        selected = json.loads((directory / "selection.json").read_text(encoding="utf-8"))
-        if selected["protocol"] != {**protocol, "model": name}:
-            raise ValueError("Выбранные параметры относятся к другому ядру или valid")
-        if ks is None:
-            ks = tuple(selected["ks"])
-        if mode == "test" and selected["ks"] != list(ks):
-            raise ValueError("Для test нужны те же K, что при фиксации на valid")
-        selections[name] = selected
-
-    ks = ks or DEFAULT_KS
+    selections, ks = read_selections(experiment, protocol, names, mode, ks)
     train_path = experiment.split / "train.parquet"
     train = load_training(experiment.core / "train_core.parquet")
     catalog = pl.scan_parquet(train_path).select(pl.col("item_id").n_unique()).collect().item()
@@ -183,10 +193,10 @@ def run_benchmark(
         save_predictions(local, window, name, results, fold)
         with TemporaryDirectory(dir=output) as temp:
             work = Path(temp)
-            if mode == "tune":
+            if mode != "test":
                 write_json(work / "selection.json", selected)
-                if study:
-                    export_trials(study, work / "optuna_trials.csv")
+            if study is not None:
+                export_trials(study, work / "optuna_trials.csv")
             if mode == "test":
                 write_json(work / "test.json", {
                     "test_sha256": file_hash(experiment.split / "test.parquet"),
@@ -197,5 +207,10 @@ def run_benchmark(
             for path in work.iterdir():
                 path.replace(output / path.name)
         print(f"{name}: {len(fold.relevant)} пользователей, {rows[-1]['empty_lists']} пустых списков")
+        for row in rows:
+            print(
+                f"  {window} @{row['k']}: Recall {row['recall']:.5%}, "
+                f"NDCG {row['ndcg']:.5%}, Coverage {row['coverage']:.5%}"
+            )
         del generator
     return experiment.results

@@ -30,6 +30,10 @@ class Search:
     factors: tuple[int, ...] = (16, 32, 64)
     max_neighbors: int = MAX_NEIGHBORS
 
+    def __post_init__(self):
+        if not self.factors or min(self.factors) < 1 or self.max_neighbors < 10 or self.seed < 0:
+            raise ValueError("Проверьте размерности ALS, число соседей и seed поиска")
+
     def initial(self, model: str, dataset: str) -> list[dict]:
         if model == ItemKNN.name:
             return [
