@@ -102,6 +102,13 @@ def read_selections(experiment: Experiment, protocol: dict, names, mode: str, ks
     for name in names:
         directory = experiment.results / name
         if mode == "tune":
+            db = experiment.artifacts / name / "optuna.sqlite3"
+            previous_run = (directory / "selection.json").exists() or (directory / "optuna_trials.csv").exists()
+            if name != TopPopular.name and previous_run and (not db.is_file() or not db.stat().st_size):
+                raise ValueError(
+                    f"{name}: нет базы Optuna для продолжения. Восстановите базу, "
+                    "используйте --fit-selected или задайте новый --experiment."
+                )
             if (directory / "selection.json").exists():
                 previous = json.loads((directory / "selection.json").read_text(encoding="utf-8"))
                 if previous["protocol"] != {**protocol, "model": name}:
@@ -164,7 +171,7 @@ def run_benchmark(
             spec = {**protocol, "model": name}
             params = {}
             if name != TopPopular.name:
-                study = open_study(local / "optuna.sqlite3", spec, search)
+                study = open_study(local / "optuna.sqlite3", spec, search, output / "optuna_trials.csv")
                 params = trainer.tune(study, fold, search, trials or DEFAULT_TRIALS[name])
             selected = {
                 "protocol": spec, "parameters": params, "ks": list(ks),

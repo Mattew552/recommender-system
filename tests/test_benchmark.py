@@ -140,6 +140,23 @@ class BenchmarkTests(TestCase):
         selection = json.loads((folder / "selection.json").read_text())
         self.assertEqual(selection["parameters"]["factors"], 2)
 
+    def test_missing_or_stale_database_cannot_replace_trial_history(self):
+        job = self.experiment
+        out = run_benchmark(job, model="ALS", trials=1, threads=1)
+        db = job.artifacts / "ALS" / "optuna.sqlite3"
+        backup = db.read_bytes()
+        run_benchmark(job, model="ALS", trials=2, threads=1)
+        frozen = {f: f.read_bytes() for f in out.rglob("*") if f.is_file()}
+        db.unlink()
+        with self.assertRaisesRegex(ValueError, "нет базы Optuna"):
+            run_benchmark(job, trials=1)
+        self.assertFalse(db.exists())
+        db.write_bytes(backup)
+        with self.assertRaisesRegex(ValueError, "не соответствует истории"):
+            run_benchmark(job, model="ALS", trials=1)
+        for f, data in frozen.items():
+            self.assertEqual(f.read_bytes(), data)
+
     def test_user_losses_are_attributed_to_history_core_or_catalog(self):
         test_path = self.directory / "test.parquet"
         interactions([

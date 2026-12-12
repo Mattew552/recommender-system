@@ -49,7 +49,9 @@ class Search:
         ]
 
 
-def open_study(path: Path, protocol: dict, search: Search) -> optuna.Study:
+def open_study(
+    path: Path, protocol: dict, search: Search, history: Path | None = None,
+) -> optuna.Study:
     import optuna
     from sqlalchemy.pool import NullPool
 
@@ -60,10 +62,18 @@ def open_study(path: Path, protocol: dict, search: Search) -> optuna.Study:
             f"sqlite:///{path.resolve()}", engine_kwargs={"poolclass": NullPool},
         ),
         study_name="ndcg10", load_if_exists=True,
-        direction="maximize", sampler=optuna.samplers.TPESampler(seed=search.seed, n_startup_trials=6),
+        direction="maximize",
         pruner=optuna.pruners.SuccessiveHalvingPruner(min_resource=2, reduction_factor=3),
     )
-    if not study.trials:
+    trials = study.trials
+    if history is not None and history.exists():
+        # После восстановления старой копии SQLite нельзя затирать более свежий CSV.
+        for row in pl.read_csv(history).iter_rows(named=True):
+            number = row["trial"]
+            if (number >= len(trials) or trials[number].state.name != row["status"]
+                    or trials[number].params != json.loads(row["parameters"])):
+                raise ValueError("База Optuna не соответствует истории. Укажите новый --experiment.")
+    if not trials:
         study.set_user_attr("spec", spec)
     elif study.user_attrs.get("spec") != spec:
         raise ValueError("Данные или параметры поиска изменились. Укажите новый --experiment.")
@@ -107,6 +117,31 @@ class Trainer:
             return TopPopular(self.train)
         raise ValueError(f"Неизвестный генератор {name}")
 
+    def score(self, model: Model, valid: Evaluation) -> float:
+        ranking = recommend(model, self.train, valid.histories, 10, valid.profiles)
+        return metrics(valid, ranking, 10)["all"]["ndcg"]
+
+    def als_trial(self, trial: optuna.Trial, valid: Evaluation, search: Search) -> float:
+        import optuna
+
+        params = {
+            "factors": trial.suggest_categorical("factors", search.factors),
+            "alpha": trial.suggest_float("alpha", 1.0, 100.0, log=True),
+            "regularization": trial.suggest_float("regularization", 0.001, 1.0, log=True),
+            "iterations": trial.suggest_int("iterations", 5, 20, step=5),
+            "seed": search.seed,
+        }
+
+        def check(model: ALS, step: int) -> None:
+            if step in (2, 6, 18) and step < params["iterations"]:
+                trial.report(self.score(model, valid), step)
+                if trial.should_prune():
+                    raise optuna.TrialPruned()
+
+        # Опорный вариант доучиваем полностью, чтобы всегда было с чем сравнить.
+        model = self.fit(ALS.name, params, callback=check if trial.number else None)
+        return self.score(model, valid)
+
     def tune(
         self, study: optuna.Study, valid: Evaluation, search: Search, total: int,
     ) -> dict:
@@ -121,39 +156,21 @@ class Trainer:
             for params in search.initial(name, protocol["dataset"]):
                 study.enqueue_trial(params)
 
-        def score(model: Model) -> float:
-            ranking = recommend(model, self.train, valid.histories, 10, valid.profiles)
-            return metrics(valid, ranking, 10)["all"]["ndcg"]
-
         def objective(trial: optuna.Trial) -> float:
-            if name == ItemKNN.name:
-                k = trial.suggest_int("neighbors", 10, search.max_neighbors, log=True)
-                for previous in study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,)):
-                    if previous.params["neighbors"] == k:
-                        return previous.value
-                return score(self.fit(name, {"neighbors": k}, limit=search.max_neighbors))
-
-            params = {
-                "factors": trial.suggest_categorical("factors", search.factors),
-                "alpha": trial.suggest_float("alpha", 1.0, 100.0, log=True),
-                "regularization": trial.suggest_float("regularization", 0.001, 1.0, log=True),
-                "iterations": trial.suggest_int("iterations", 5, 20, step=5),
-                "seed": search.seed,
-            }
-
-            def check(model: ALS, step: int) -> None:
-                if step not in (2, 6, 18) or step >= params["iterations"]:
-                    return
-                trial.report(score(model), step)
-                if trial.should_prune():
-                    raise optuna.TrialPruned()
-
-            # Опорный вариант доучиваем полностью, чтобы всегда было с чем сравнить.
-            return score(self.fit(name, params, callback=check if trial.number else None))
+            if name == ALS.name:
+                return self.als_trial(trial, valid, search)
+            k = trial.suggest_int("neighbors", 10, search.max_neighbors, log=True)
+            for previous in study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,)):
+                if previous.params["neighbors"] == k:
+                    return previous.value
+            return self.score(self.fit(name, {"neighbors": k}, limit=search.max_neighbors), valid)
 
         finished = len(study.get_trials(states=(TrialState.COMPLETE, TrialState.PRUNED)))
-        if total > finished:
-            study.optimize(objective, n_trials=total - finished)
+        # SQLite хранит попытки, но не состояние генератора случайных чисел TPE.
+        # Один и тот же номер шага получает тот же seed при любом числе перезапусков.
+        for step in range(finished, total):
+            study.sampler = optuna.samplers.TPESampler(seed=(search.seed + step) % 2**32, n_startup_trials=6)
+            study.optimize(objective, n_trials=1)
         selected = dict(study.best_params)
         if name == ALS.name:
             selected["seed"] = search.seed

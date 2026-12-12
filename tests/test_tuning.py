@@ -12,7 +12,7 @@ from pipeline.tuning import Search, Trainer, export_trials, open_study
 
 
 class TuningTests(TestCase):
-    def test_resume_and_reject_other_protocol(self):
+    def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         pairs = pl.DataFrame({"user_id": ["u", "u", "v", "v"], "item_id": ["a", "b", "b", "c"]})
         pairs.with_columns(is_positive=True).write_parquet(root / "train.parquet")
@@ -21,7 +21,25 @@ class TuningTests(TestCase):
             root / "valid.parquet"
         )
         valid = read_evaluation(root / "train.parquet", root / "valid.parquet", train, 3)
-        trainer = Trainer(train, threads=1, batch_size=2)
+        self.trainer = Trainer(train, threads=1, batch_size=2)
+        self.root, self.valid = root, valid
+
+    def test_chunked_and_continuous_search_match(self):
+        protocol = {"dataset": "example", "model": "ALS"}
+        search = Search()
+
+        def run(filename, totals):
+            for total in totals:
+                study = open_study(self.root / filename, protocol, search)
+                self.trainer.tune(study, self.valid, search, total)
+            return [(t.params, t.state, t.value) for t in study.trials]
+
+        resumed = run("part.sqlite3", [4, 5, 6, 8])
+        self.assertEqual(len({t[0]["alpha"] for t in resumed[3:6]}), 3)
+        self.assertEqual(resumed, run("full.sqlite3", [8]))
+
+    def test_resume_and_reject_other_protocol(self):
+        root, valid, trainer = self.root, self.valid, self.trainer
         search = Search()
         for name in ("ItemKNN", "ALS"):
             path = root / f"{name}.sqlite3"
