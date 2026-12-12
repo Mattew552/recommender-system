@@ -207,6 +207,50 @@ class BenchmarkTests(TestCase):
         with self.assertRaisesRegex(ValueError, "другому ядру или valid"):
             run_benchmark(self.experiment, mode="test", ks=(2,))
 
+    def test_final_test_checks_models_first_and_stages_all_predictions(self):
+        job = self.experiment
+        out = run_benchmark(job, trials=1, threads=1)
+        test = self.directory / "test.parquet"
+        interactions([("u1", "c", True)]).write_parquet(test)
+        snapshot = job.artifacts / "ALS" / "model.npz"
+        backup = snapshot.rename(snapshot.with_suffix(".backup"))
+        with patch("pipeline.benchmark.read_evaluation", side_effect=AssertionError):
+            with self.assertRaises(FileNotFoundError) as error:
+                run_benchmark(job, mode="test", threads=1)
+            self.assertEqual(Path(error.exception.filename), snapshot)
+        backup.rename(snapshot)
+
+        with patch.object(ALS, "rank", side_effect=RuntimeError("сбой ALS")):
+            with self.assertRaisesRegex(RuntimeError, "сбой ALS"):
+                run_benchmark(job, mode="test", threads=1)
+        self.assertFalse(list(out.rglob("test*")))
+        self.assertFalse(list(job.artifacts.rglob("test*")))
+
+    def test_first_test_locks_all_models_and_rejects_changed_inputs(self):
+        job = self.experiment
+        out = run_benchmark(job, trials=1, threads=1)
+        test = self.directory / "test.parquet"
+        interactions([("u1", "c", True)]).write_parquet(test)
+        run_benchmark(job, mode="test", model="TopPopular", threads=1)
+        with self.assertRaisesRegex(ValueError, "Уже есть"):
+            run_benchmark(job, model="ALS", trials=2)
+        run_benchmark(job, mode="test", threads=1)
+        saved = {f: f.read_bytes() for f in out.rglob("test*")}
+        with patch("pipeline.benchmark.read_evaluation", side_effect=AssertionError):
+            run_benchmark(job, mode="test")
+        interactions([("u2", "d", True)]).write_parquet(test)
+        with self.assertRaisesRegex(ValueError, "Изменился test"):
+            run_benchmark(job, mode="test")
+        path = out / "ALS" / "selection.json"
+        selected = json.loads(path.read_text())
+        selected["parameters"]["iterations"] += 1
+        path.write_text(json.dumps(selected))
+        for mode in ("fit", "load", "test"):
+            with self.assertRaisesRegex(ValueError, "изменились после оценки test"):
+                run_benchmark(job, model="ALS", mode=mode)
+        for f, data in saved.items():
+            self.assertEqual(f.read_bytes(), data)
+
     def test_fit_and_reload_and_independent_runs(self):
         for name in ("first", "second"):
             job = Experiment("demo", 2, name, self.experiment.root)
