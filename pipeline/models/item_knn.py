@@ -35,10 +35,12 @@ class ItemKNN:
     def rank_user(self, query: Query, k: int) -> list[tuple[int, float]]:
         user = query.user_index
         if user is None:
-            return []
-        start, stop = self.interactions.indptr[user : user + 2]
+            seeds = sorted(query.positive)
+        else:
+            start, stop = self.interactions.indptr[user : user + 2]
+            seeds = self.interactions.indices[start:stop]
         scores: dict[int, float] = {}
-        for seed in self.interactions.indices[start:stop]:
+        for seed in seeds:
             start, stop = self.graph.indptr[seed : seed + 2]
             ids = self.graph.indices[start:stop]
             similarities = self.graph.data[start:stop]

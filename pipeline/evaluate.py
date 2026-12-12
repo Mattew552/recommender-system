@@ -1,6 +1,6 @@
 """Офлайн-оценка рекомендаций новых товаров."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import log2
 from pathlib import Path
 
@@ -18,10 +18,12 @@ class Evaluation:
     relevant: Relevance
     available: Relevance
     train_catalog: int
+    profiles: dict[str, set[int]] = field(default_factory=dict)
 
 
 def read_evaluation(
-    train_path: Path, window_path: Path, training: TrainingData, train_catalog: int
+    train_path: Path, window_path: Path, training: TrainingData, train_catalog: int,
+    *, fold_in: bool = True,
 ) -> Evaluation:
     targets = (
         pl.scan_parquet(window_path)
@@ -33,16 +35,19 @@ def read_evaluation(
     )
     users = targets["user_id"].unique()
     histories: dict[str, set[str]] = {user: set() for user in users}
+    profiles: dict[str, set[int]] = {}
     if histories:
         train_pairs = (
             pl.scan_parquet(train_path)
             .filter(pl.col("user_id").is_in(users.implode()))
-            .select(PAIR_COLUMNS)
+            .select(*PAIR_COLUMNS, "is_positive")
             .unique()
             .collect(engine="streaming")
         )
-        for user, item in train_pairs.iter_rows():
+        for user, item, positive in train_pairs.iter_rows():
             histories[user].add(item)
+            if fold_in and positive and user not in training.user_index and item in training.item_index:
+                profiles.setdefault(user, set()).add(training.item_index[item])
 
     relevant: Relevance = {}
     available: Relevance = {}
@@ -50,10 +55,13 @@ def read_evaluation(
         if item in histories[user]:
             continue
         relevant.setdefault(user, set()).add(item)
-        if user in training.user_index and item in training.item_index:
+        if (user in training.user_index or user in profiles) and item in training.item_index:
             available.setdefault(user, set()).add(item)
 
-    return Evaluation({user: histories[user] for user in relevant}, relevant, available, train_catalog)
+    return Evaluation(
+        {user: histories[user] for user in relevant}, relevant, available, train_catalog,
+        {user: items for user, items in profiles.items() if user in relevant},
+    )
 
 
 def group_metrics(
@@ -95,6 +103,10 @@ def metrics(evaluation: Evaluation, results: Recommendations, k: int) -> dict:
         "coverage": len(unique_items) / evaluation.train_catalog if evaluation.train_catalog else None,
         "recommended_items": len(unique_items),
         "train_catalog": evaluation.train_catalog,
+        "hit_users": sum(
+            any(item in relevant for item, _ in results.get(user, [])[:k])
+            for user, relevant in evaluation.relevant.items()
+        ),
         "empty_lists": lengths.count(0),
         "short_lists": sum(length < k for length in lengths),
         "mean_list_length": sum(lengths) / len(lengths) if lengths else None,

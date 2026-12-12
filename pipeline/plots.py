@@ -15,7 +15,7 @@ def plot_users(dataset: str, n: int, windows: dict, output: Path) -> None:
         "novel_positive_users": "Есть новый релевантный товар",
         "users_with_train_history": "Есть история в train",
         "users_with_positive_train_history": "Есть положительная история",
-        "users_in_core": "Пользователь входит в ядро",
+        "users_with_profile": "Профиль в ядре или Fold-in",
         "users_with_relevant_core_items": "Есть релевантный товар в ядре",
     }
     fig = Figure(figsize=(10.5, 4.5), layout="constrained")

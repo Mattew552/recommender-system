@@ -125,10 +125,12 @@ class BenchmarkTests(TestCase):
                 "users_with_train_history": 3,
                 "users_with_positive_train_history": 3,
                 "users_in_core": 2,
-                "users_with_relevant_core_items": 1,
+                "users_folded_in": 1,
+                "users_with_profile": 3,
+                "users_with_relevant_core_items": 2,
                 "lost_to_cold_start": 1,
                 "lost_without_positive_history": 0,
-                "lost_to_core_user_filter": 1,
+                "lost_to_core_user_filter": 0,
                 "lost_to_core_item_catalog": 1,
                 "users_available_at_n1": 3,
             },
@@ -159,3 +161,28 @@ class BenchmarkTests(TestCase):
                 self.directory, self.core_dir, 2, params,
                 valid_only=False, selection_dir=validation,
             )
+
+    def test_fold_in_uses_only_positive_core_items_but_masks_all_ratings(self):
+        rows = [("u5", "c", False), ("u5", "d", True), ("u8", "a", False)]
+        pl.concat([pl.read_parquet(self.train_path), interactions(rows)]).write_parquet(self.train_path)
+        interactions([("u5", "b", True), ("u6", "b", True), ("u8", "b", True),
+                      ("u7", "b", True), ("u1", "c", True)]).write_parquet(self.valid)
+        fold = read_evaluation(self.train_path, self.valid, self.train, 5)
+        self.assertEqual(fold.profiles, {"u5": {self.train.item_index["d"]}})
+        self.assertEqual(fold.available, {"u5": {"b"}, "u1": {"c"}})
+        for model in [
+            ItemKNN(self.train, cosine_graph(self.train, 3, 1), 3),
+            ALS(self.train, ALSParams(factors=2, iterations=4, alpha=10), 1, 3),
+        ]:
+            with self.subTest(model=model.name):
+                before = recommend(model, self.train, fold.histories, 4)
+                after = recommend(model, self.train, fold.histories, 4, fold.profiles)
+                self.assertEqual(before["u5"], [])
+                self.assertIn("b", dict(after["u5"]))
+                self.assertFalse(set(dict(after["u5"])) & {"c", "d", "e"})
+                self.assertEqual(before["u1"], after["u1"])
+                for user in ("u6", "u7", "u8"):
+                    self.assertEqual(after[user], [])
+        disabled = read_evaluation(self.train_path, self.valid, self.train, 5, fold_in=False)
+        self.assertFalse(disabled.profiles)
+        self.assertEqual(disabled.relevant, fold.relevant)

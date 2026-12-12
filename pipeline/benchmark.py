@@ -61,7 +61,7 @@ def candidates(
 def score(
     model: Generator, train: TrainingData, fold: Evaluation, ks: Sequence[int]
 ) -> tuple[Recommendations, list[dict]]:
-    results = recommend(model, train, fold.histories, max(ks))
+    results = recommend(model, train, fold.histories, max(ks), fold.profiles)
     return results, [metrics(fold, results, k) for k in ks]
 
 

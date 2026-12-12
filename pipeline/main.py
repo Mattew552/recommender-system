@@ -87,7 +87,7 @@ def main() -> None:
         subparser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="Каталог данных")
 
         if command in {"core", "benchmark", "report"}:
-            subparser.add_argument("--n-core", type=positive_int, default=5)
+            subparser.add_argument("--n-core", type=positive_int, default=4)
         if command == "benchmark":
             subparser.add_argument("--k", type=positive_int, nargs="+", default=[10, 20])
             subparser.add_argument("--knn-neighbors", type=positive_int, nargs="+", default=[32, 64])

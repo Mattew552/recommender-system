@@ -1,6 +1,6 @@
 """Обучающие индексы и единый контракт генераторов."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -41,6 +41,7 @@ def load_training(core_path: Path) -> TrainingData:
 class Query:
     user_index: int | None
     seen: set[int]
+    positive: set[int] = field(default_factory=set)
 
 
 class Generator(Protocol):
@@ -53,12 +54,15 @@ Recommendations = dict[str, list[tuple[str, float]]]
 
 
 def recommend(
-    model: Generator, train: TrainingData, histories: dict[str, set[str]], k: int
+    model: Generator, train: TrainingData, histories: dict[str, set[str]], k: int,
+    profiles: dict[str, set[int]] | None = None,
 ) -> Recommendations:
+    profiles = profiles or {}
     queries = [
         Query(
             train.user_index.get(user),
             {train.item_index[item] for item in history if item in train.item_index},
+            profiles.get(user, set()),
         )
         for user, history in histories.items()
     ]
