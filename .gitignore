@@ -17,3 +17,13 @@ __pycache__/
 /.env
 /.env.*
 !/.env.example
+
+# Локальные модели, выдачи и базы исследований
+/artifacts/
+*.sqlite*
+*.db
+*.db-*
+*.npz
+*.npy
+*.parquet
+.ruff_cache/

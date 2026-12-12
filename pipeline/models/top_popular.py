@@ -10,8 +10,10 @@ from .common import Query, TrainingData
 class TopPopular:
     name = "TopPopular"
 
-    def __init__(self, train: TrainingData):
-        counts = train.interactions.getnnz(axis=0)
+    def __init__(self, train: TrainingData, counts: np.ndarray | None = None):
+        if counts is None:
+            counts = train.interactions.getnnz(axis=0)
+        self.counts = counts
         order = np.argsort(-counts, kind="stable")
         self.popular = [(int(item), float(counts[item])) for item in order]
 

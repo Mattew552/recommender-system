@@ -1,4 +1,5 @@
 import json
+from dataclasses import asdict
 from math import log2, sqrt
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +14,7 @@ from pipeline.evaluate import metrics, read_evaluation
 from pipeline.models.als import ALS, ALSParams
 from pipeline.models.common import load_training, recommend, recommendation_frame
 from pipeline.models.item_knn import ItemKNN, cosine_graph
+from pipeline.models.storage import load_model, save_model
 from pipeline.models.top_popular import TopPopular
 from pipeline.report import positive_train_presence, user_funnel
 
@@ -186,3 +188,22 @@ class BenchmarkTests(TestCase):
         disabled = read_evaluation(self.train_path, self.valid, self.train, 5, fold_in=False)
         self.assertFalse(disabled.profiles)
         self.assertEqual(disabled.relevant, fold.relevant)
+
+    def test_checkpoints_match_predictions_without_fitting(self):
+        params = ALSParams(factors=3, alpha=20, iterations=3)
+        snapshots = [
+            (TopPopular(self.train), {}),
+            (ItemKNN(self.train, cosine_graph(self.train, 64, 1), 100), {"neighbors": 100}),
+            (ALS(self.train, params, 1, 2), asdict(params)),
+        ]
+        for model, config in snapshots:
+            directory = self.directory / model.name
+            histories = {"u1": {"a", "b", "d"}, "u5": {"d", "e"}}
+            profiles = {"u5": {self.train.item_index["d"]}}
+            expected = recommend(model, self.train, histories, 3, profiles)
+            save_model(directory, model, config, "original")
+            with patch("pipeline.models.als.AlternatingLeastSquares.fit", side_effect=AssertionError):
+                loaded = load_model(directory, self.train, model.name, config, "original", 1, 2)
+                self.assertEqual(expected, recommend(loaded, self.train, histories, 3, profiles))
+            with self.assertRaises(ValueError):
+                load_model(directory, self.train, model.name, config, "other")
