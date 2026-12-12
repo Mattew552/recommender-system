@@ -21,7 +21,8 @@ def plot_users(dataset: str, n: int, windows: dict, output: Path) -> None:
     fig = Figure(figsize=(10.5, 4.5), layout="constrained")
     FigureCanvasAgg(fig)
     ax = fig.subplots()
-    for window, offset in (("valid", -0.18), ("test", 0.18)):
+    for index, window in enumerate(windows):
+        offset = (index - (len(windows) - 1) / 2) * 0.36
         values = [windows[window][key] for key in stages]
         bars = ax.barh(
             [i + offset for i in range(len(stages))], values, height=0.32,
@@ -41,11 +42,11 @@ def plot_users(dataset: str, n: int, windows: dict, output: Path) -> None:
 
 
 def plot_metrics(dataset: str, n: int, reports: dict[str, list[dict]], output: Path) -> None:
-    fig = Figure(figsize=(13, 6), layout="constrained")
+    fig = Figure(figsize=(18, 4 * len(reports)), layout="constrained")
     FigureCanvasAgg(fig)
-    axes = fig.subplots(2, 3, sharex="col", sharey="col")
+    axes = fig.subplots(len(reports), 3, sharex="col", sharey="col", squeeze=False)
     maxima = [0.0, 0.0, 0.0]
-    for row, window in enumerate(("valid", "test")):
+    for row, window in enumerate(reports):
         models = reports[window]
         ks = [report["k"] for report in models[0]["metrics"]]
         for col, key in enumerate(("recall", "ndcg", "coverage")):
@@ -53,7 +54,7 @@ def plot_metrics(dataset: str, n: int, reports: dict[str, list[dict]], output: P
             width = 0.74 / len(models)
             for position, model in enumerate(models):
                 values = [
-                    report["coverage"] if key == "coverage" else report["all"][key]
+                    report[key]
                     for report in model["metrics"]
                 ]
                 labels = ["н/д" if value is None else f"{100 * value:.3g}" for value in values]
@@ -63,7 +64,7 @@ def plot_metrics(dataset: str, n: int, reports: dict[str, list[dict]], output: P
                     width * 0.9, label=model["model"], color=MODEL_COLORS[model["model"]],
                 )
                 maxima[col] = max(maxima[col], *(100 * (value or 0) for value in values))
-                ax.bar_label(bars, labels=labels, padding=3, fontsize=7.5)
+                ax.bar_label(bars, labels=labels, padding=3, fontsize=7.5, rotation=90)
             ax.set_xticks(range(len(ks)), [f"K={k}" for k in ks])
             ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
             ax.grid(axis="y", alpha=0.2)

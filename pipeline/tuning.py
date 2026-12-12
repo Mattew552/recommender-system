@@ -7,6 +7,7 @@ from pathlib import Path
 import optuna
 import polars as pl
 from optuna.trial import TrialState
+from sqlalchemy.pool import NullPool
 
 from .evaluate import Evaluation, metrics
 from .models.als import ALS, ALSParams
@@ -45,7 +46,10 @@ def open_study(path: Path, protocol: dict, search: Search) -> optuna.Study:
     path.parent.mkdir(parents=True, exist_ok=True)
     spec = json.loads(json.dumps({"protocol": protocol, "search": asdict(search)}))
     study = optuna.create_study(
-        storage=f"sqlite:///{path.resolve()}", study_name="ndcg10", load_if_exists=True,
+        storage=optuna.storages.RDBStorage(
+            f"sqlite:///{path.resolve()}", engine_kwargs={"poolclass": NullPool},
+        ),
+        study_name="ndcg10", load_if_exists=True,
         direction="maximize", sampler=optuna.samplers.TPESampler(seed=search.seed, n_startup_trials=6),
         pruner=optuna.pruners.SuccessiveHalvingPruner(min_resource=2, reduction_factor=3),
     )

@@ -6,10 +6,9 @@ from tempfile import TemporaryDirectory
 
 import polars as pl
 
-from .benchmark import write_json
 from .core import file_hash
-from .evaluate import Evaluation, read_evaluation
-from .models.common import TrainingData, load_training
+from .evaluate import Evaluation
+from .models.common import TrainingData
 from .plots import plot_metrics, plot_users
 
 
@@ -63,87 +62,47 @@ def user_funnel(
     }
 
 
-def recommendation_hits(fold: Evaluation, recommendations: pl.DataFrame, reports: list[dict]) -> dict:
-    summary = {}
-    for model in reports:
-        rows = recommendations.filter(pl.col("model") == model["model"])
-        by_k = {}
-        for report in model["metrics"]:
-            k = report["k"]
-            filtered = rows.filter(pl.col("rank") <= k)
-            hits = {
-                user for user, item in filtered.select("user_id", "item_id").iter_rows()
-                if item in fold.relevant[user]
-            }
-            by_k[k] = {
-                "users_with_recommendations": filtered["user_id"].n_unique(),
-                "users_with_hits": len(hits),
-            }
-        summary[model["model"]] = by_k
-    return summary
+def read_results(directory: Path, window: str = "valid") -> pl.DataFrame:
+    """Прочитать только компактные результаты, не открывая датасет и модели."""
+    from .tuning import MODELS
+
+    frames = []
+    baseline = None
+    for name in MODELS:
+        folder = directory / name
+        selection = folder / "selection.json"
+        protocol = json.loads(selection.read_text(encoding="utf-8"))["protocol"]
+        if protocol.pop("model") != name:
+            raise ValueError("Некорректная модель в selection.json")
+        if window == "test":
+            meta = json.loads((folder / "test.json").read_text(encoding="utf-8"))
+            if meta["selection_sha256"] != file_hash(selection):
+                raise ValueError("Настройки изменились после оценки test")
+            protocol["test_sha256"] = meta["test_sha256"]
+        frame = pl.read_csv(folder / f"{window}_metrics.csv").sort("k")
+        signature = (protocol, frame.select("k", "users", "pairs", "train_catalog").rows())
+        if baseline is not None and signature != baseline:
+            raise ValueError("Для сравнения нужны одинаковые данные и K у всех моделей")
+        baseline = signature
+        frames.append(frame)
+    return pl.concat(frames, how="vertical_relaxed")
 
 
-def build_report(split_dir: Path, core_dir: Path, dataset: str, n: int) -> Path:
-    benchmark = core_dir / "benchmark"
-    selection = json.loads((benchmark / "selection.json").read_text(encoding="utf-8"))
-    trials = json.loads((benchmark / "valid_metrics.json").read_text(encoding="utf-8"))
-    test = json.loads((benchmark / "test_metrics.json").read_text(encoding="utf-8"))
-    selected = selection["selected"]
-    reports = {
-        "valid": [trial for trial in trials if trial["parameters"] == selected[trial["model"]]],
-        "test": test["models"],
-    }
-
-    train_path = split_dir / "train.parquet"
-    core_path = core_dir / "train_core.parquet"
-    paths_and_hashes = (
-        (train_path, selection["core"]["train_sha256"]),
-        (core_path, selection["core"]["core_sha256"]),
-        (split_dir / "valid.parquet", selection["valid_sha256"]),
-        (split_dir / "test.parquet", test["test_sha256"]),
-    )
-    if selection["n"] != n or any(file_hash(path) != digest for path, digest in paths_and_hashes):
-        raise ValueError("Входные файлы изменились после benchmark. Запустите сравнение повторно.")
-
-    training = load_training(core_path)
-    catalog = reports["test"][0]["metrics"][0]["train_catalog"]
-    folds = {
-        window: read_evaluation(train_path, split_dir / f"{window}.parquet", training, catalog)
-        for window in reports
-    }
-    train_users, positive_users, positive_items = positive_train_presence(train_path, folds)
-    stats = {
-        "dataset": dataset,
-        "n": n,
-        "train": {
-            "users": train_users,
-            "positive_users": selection["core"]["before"]["users"],
-            "core_users": selection["core"]["after"]["users"],
-        },
-        "windows": {},
-    }
-    for window, fold in folds.items():
-        window_path = split_dir / f"{window}.parquet"
-        window_users, rated_positive = pl.scan_parquet(window_path).select(
-            pl.col("user_id").n_unique().alias("window_users"),
-            pl.col("user_id").filter(pl.col("is_positive")).n_unique().alias("positive_users"),
-        ).collect().row(0)
-        funnel = user_funnel(fold, training, positive_users, positive_items)
-        results = pl.read_parquet(benchmark / f"{window}_recommendations.parquet")
-        stats["windows"][window] = {
-            "window_users": window_users,
-            "positive_users": rated_positive,
-            "train_users_absent_from_novel_evaluation": train_users - funnel["users_with_train_history"],
-            **funnel,
-            "models": recommendation_hits(fold, results, reports[window]),
-        }
-
-    output = benchmark / "report"
-    output.mkdir(exist_ok=True)
+def build_report(directory: Path, output: Path, include_test: bool = False) -> Path:
+    windows, reports = {}, {}
+    for window in (("valid", "test") if include_test else ("valid",)):
+        frame = read_results(directory, window)
+        stats = directory / "TopPopular" / f"{window}_users.json"
+        windows[window] = json.loads(stats.read_text(encoding="utf-8"))
+        reports[window] = [
+            {"model": group["model"][0], "metrics": group.to_dicts()}
+            for group in frame.partition_by("model", maintain_order=True)
+        ]
+    dataset, n = frame.select("dataset", "n").row(0)
+    output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output) as temp_dir:
         work = Path(temp_dir)
-        write_json(work / "users.json", stats)
-        plot_users(dataset, n, stats["windows"], work / "users.png")
+        plot_users(dataset, n, windows, work / "users.png")
         plot_metrics(dataset, n, reports, work / "metrics.png")
         for file in work.iterdir():
             file.replace(output / file.name)

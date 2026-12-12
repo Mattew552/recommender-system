@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import polars as pl
 
-from pipeline.benchmark import BenchmarkParams, run_benchmark
+from pipeline.benchmark import Experiment, run_benchmark
 from pipeline.core import build_core
 from pipeline.evaluate import metrics, read_evaluation
 from pipeline.models.als import ALS, ALSParams
@@ -16,7 +16,13 @@ from pipeline.models.common import load_training, recommend, recommendation_fram
 from pipeline.models.item_knn import ItemKNN, cosine_graph
 from pipeline.models.storage import load_model, save_model
 from pipeline.models.top_popular import TopPopular
-from pipeline.report import positive_train_presence, user_funnel
+from pipeline.report import (
+    build_report,
+    positive_train_presence,
+    read_results,
+    user_funnel,
+)
+from pipeline.tuning import Search
 
 
 def interactions(rows):
@@ -25,7 +31,9 @@ def interactions(rows):
 
 class BenchmarkTests(TestCase):
     def setUp(self):
-        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        self.experiment = Experiment("demo", 2, root=Path(self.enterContext(TemporaryDirectory())))
+        self.directory = self.experiment.split
+        self.directory.mkdir(parents=True)
         positive = [
             ("u1", "a"), ("u1", "b"),
             ("u2", "a"), ("u2", "b"), ("u2", "c"),
@@ -35,7 +43,7 @@ class BenchmarkTests(TestCase):
         ]
         self.train_path = self.directory / "train.parquet"
         interactions([(*pair, True) for pair in positive] + [("u1", "d", False)]).write_parquet(self.train_path)
-        self.core_dir = self.directory / "core"
+        self.core_dir = self.experiment.core
         self.core = build_core(self.train_path, self.core_dir, n=2)
         self.train = load_training(self.core_dir / "train_core.parquet")
         self.valid = self.directory / "valid.parquet"
@@ -100,14 +108,16 @@ class BenchmarkTests(TestCase):
         self.assertEqual(empty["coverage"], 0.0)
 
     def test_validation_can_finish_without_a_test_file(self):
-        params = BenchmarkParams(ks=(2,), knn_neighbors=(3,), als_factors=(2,), als_iterations=2, threads=1)
-        output = run_benchmark(self.directory, self.core_dir, 2, params, valid_only=True)
+        output = run_benchmark(self.experiment, model="ALS", ks=(2,), trials=1, search=Search(factors=(2,)), threads=1)
+        self.assertEqual([path.name for path in output.iterdir()], ["ALS"])
+        folder = output / "ALS"
         self.assertEqual(
-            {path.name for path in output.iterdir()},
-            {"selection.json", "valid_metrics.json", "valid_recommendations.parquet"},
+            {path.name for path in folder.iterdir()},
+            {"selection.json", "valid_metrics.csv", "valid_users.json", "optuna_trials.csv"},
         )
-        selection = json.loads((output / "selection.json").read_text())
-        self.assertEqual(selection["selected"]["ALS"]["factors"], 2)
+        self.assertTrue((self.experiment.artifacts / "ALS" / "valid_recommendations.parquet").exists())
+        selection = json.loads((folder / "selection.json").read_text())
+        self.assertEqual(selection["parameters"]["factors"], 2)
 
     def test_user_losses_are_attributed_to_history_core_or_catalog(self):
         test_path = self.directory / "test.parquet"
@@ -139,30 +149,34 @@ class BenchmarkTests(TestCase):
         )
 
     def test_test_run_uses_saved_validation_selection(self):
-        params = BenchmarkParams(ks=(2,), knn_neighbors=(3,), als_factors=(2,), als_iterations=2, threads=1)
-        validation = run_benchmark(self.directory, self.core_dir, 2, params, valid_only=True)
+        output = run_benchmark(self.experiment, ks=(2,), trials=1, threads=1)
+        frozen = {f: f.read_bytes() for f in output.rglob("*") if f.is_file()}
         interactions([("u1", "c", True)]).write_parquet(self.directory / "test.parquet")
-
-        with patch("pipeline.benchmark.select_model", side_effect=AssertionError("unexpected tuning")):
-            output = run_benchmark(
-                self.directory, self.core_dir, 2, BenchmarkParams(),
-                valid_only=False, selection_dir=validation,
-            )
-
-        self.assertEqual((validation / "selection.json").read_bytes(), (output / "selection.json").read_bytes())
-        self.assertEqual(
-            (validation / "valid_metrics.json").read_bytes(), (output / "valid_metrics.json").read_bytes()
-        )
-        final = json.loads((output / "test_metrics.json").read_text())["models"]
-        self.assertEqual([model["metrics"][0]["k"] for model in final], [2, 2, 2])
-        self.assertEqual(final[-1]["parameters"]["factors"], 2)
-
+        with (
+            patch("pipeline.benchmark.Trainer.tune", side_effect=AssertionError),
+            patch("pipeline.benchmark.Trainer.fit", side_effect=AssertionError),
+        ):
+            run_benchmark(self.experiment, mode="test", ks=(2,), threads=1)
+        for f, data in frozen.items():
+            self.assertEqual(f.read_bytes(), data)
+        self.assertEqual(read_results(output, "test")["k"].to_list(), [2, 2, 2])
+        self.assertTrue((build_report(output, self.experiment.artifacts / "plots", True) / "metrics.png").exists())
+        with self.assertRaisesRegex(ValueError, "Уже есть"):
+            run_benchmark(self.experiment, trials=1)
         interactions([("u2", "d", True)]).write_parquet(self.valid)
         with self.assertRaisesRegex(ValueError, "другому ядру или valid"):
-            run_benchmark(
-                self.directory, self.core_dir, 2, params,
-                valid_only=False, selection_dir=validation,
-            )
+            run_benchmark(self.experiment, mode="test", ks=(2,))
+
+    def test_fit_and_reload_and_independent_runs(self):
+        for name in ("first", "second"):
+            job = Experiment("demo", 2, name, self.experiment.root)
+            out = run_benchmark(job, model="TopPopular", ks=(1, 2))
+            self.assertTrue((out / "TopPopular" / "selection.json").exists())
+        with patch("pipeline.benchmark.Trainer.tune", side_effect=AssertionError):
+            run_benchmark(job, model="TopPopular", mode="fit", ks=(1, 2))
+            run_benchmark(job, model="TopPopular", mode="load", ks=(1, 2))
+        with self.assertRaises(ValueError):
+            Experiment("demo", name="../unsafe")
 
     def test_fold_in_uses_only_positive_core_items_but_masks_all_ratings(self):
         rows = [("u5", "c", False), ("u5", "d", True), ("u8", "a", False)]
