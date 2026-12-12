@@ -1,0 +1,14 @@
+{
+  "novel_positive_users": 11539,
+  "users_with_train_history": 3026,
+  "users_with_positive_train_history": 2592,
+  "users_in_core": 331,
+  "users_folded_in": 1941,
+  "users_with_profile": 2272,
+  "users_with_relevant_core_items": 1792,
+  "lost_to_cold_start": 8513,
+  "lost_without_positive_history": 434,
+  "lost_to_core_user_filter": 320,
+  "lost_to_core_item_catalog": 480,
+  "users_available_at_n1": 2397
+}

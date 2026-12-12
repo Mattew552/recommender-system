@@ -1,0 +1,40 @@
+{
+  "protocol": {
+    "version": 1,
+    "dataset": "Toys_and_Games",
+    "core": {
+      "n": 4,
+      "before": {
+        "users": 6484390,
+        "items": 797089,
+        "pairs": 12586473
+      },
+      "after": {
+        "users": 537687,
+        "items": 188134,
+        "pairs": 3888725
+      },
+      "iterations": 13,
+      "status": "ok",
+      "train_sha256": "bbc6eefb55cc314a08859ef7ed5dcd5dbf82ecedbad44d501abc37884ba7c272",
+      "core_sha256": "2b7a0a4bc30d8ddc3faca3ed1c32dcdd155b28794e25082ed8570f50c0488c57"
+    },
+    "valid_sha256": "cebf85407617db7883e77b6a0bd34987b6d29ce2c7ae06e4cbdfb8ae9965789a",
+    "objective": "macro NDCG@10",
+    "fold_in": true,
+    "model": "ItemKNN"
+  },
+  "parameters": {
+    "neighbors": 300
+  },
+  "ks": [
+    3,
+    5,
+    10,
+    15,
+    20,
+    25,
+    30
+  ],
+  "best_trial": 4
+}

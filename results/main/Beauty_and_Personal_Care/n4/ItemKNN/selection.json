@@ -1,0 +1,40 @@
+{
+  "protocol": {
+    "version": 1,
+    "dataset": "Beauty_and_Personal_Care",
+    "core": {
+      "n": 4,
+      "before": {
+        "users": 9092646,
+        "items": 894745,
+        "pairs": 17815873
+      },
+      "after": {
+        "users": 804424,
+        "items": 218332,
+        "pairs": 5752291
+      },
+      "iterations": 11,
+      "status": "ok",
+      "train_sha256": "0b4ea4937252e1b07fd5c1dc4acd1cc3c93f25fb6eff19df4a4f35c20113fc1f",
+      "core_sha256": "f563fccdb99b10a07472ea8faa4335e4715477cb9b550b84ca9987f10e95138b"
+    },
+    "valid_sha256": "e220048e600af7c2988d7c07b4f65ab842c8d129153d50a2f3be53a7eb294c1c",
+    "objective": "macro NDCG@10",
+    "fold_in": true,
+    "model": "ItemKNN"
+  },
+  "parameters": {
+    "neighbors": 300
+  },
+  "ks": [
+    3,
+    5,
+    10,
+    15,
+    20,
+    25,
+    30
+  ],
+  "best_trial": 4
+}

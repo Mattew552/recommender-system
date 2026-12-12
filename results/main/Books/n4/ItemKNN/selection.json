@@ -1,0 +1,40 @@
+{
+  "protocol": {
+    "version": 1,
+    "dataset": "Books",
+    "core": {
+      "n": 4,
+      "before": {
+        "users": 9240272,
+        "items": 4051946,
+        "pairs": 24729965
+      },
+      "after": {
+        "users": 976543,
+        "items": 597724,
+        "pairs": 9307170
+      },
+      "iterations": 19,
+      "status": "ok",
+      "train_sha256": "0ed55f755b6aec1eb860a92b3dbc460e9ed9033fa2f52b358627660ae0a1d1d9",
+      "core_sha256": "89e39eaa796a6e075fa3baff882611217ac7987fc0e4109d402f0617b97a88b7"
+    },
+    "valid_sha256": "314af4300483fef949ab21832780bd562aa9e1f427ec7a5639893a9c97cdde3a",
+    "objective": "macro NDCG@10",
+    "fold_in": true,
+    "model": "ItemKNN"
+  },
+  "parameters": {
+    "neighbors": 91
+  },
+  "ks": [
+    3,
+    5,
+    10,
+    15,
+    20,
+    25,
+    30
+  ],
+  "best_trial": 9
+}
