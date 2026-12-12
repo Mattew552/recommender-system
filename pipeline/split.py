@@ -9,6 +9,12 @@ WINDOW_MS = 14 * 86_400_000
 SPLIT_NAMES = ("train", "valid", "test")
 
 
+def split_cutoffs(last_timestamp: int) -> dict[str, int]:
+    """Границы окон в миллисекундах UTC, правая граница исключается."""
+    end = last_timestamp + 1
+    return {"valid_start": end - 2 * WINDOW_MS, "test_start": end - WINDOW_MS, "end": end}
+
+
 def split(events_path: Path, output_dir: Path) -> tuple[dict[str, int], pl.DataFrame]:
     """Записать три выборки после проверки и вернуть границы и статистику."""
     events = pl.scan_parquet(events_path)
@@ -17,10 +23,8 @@ def split(events_path: Path, output_dir: Path) -> tuple[dict[str, int], pl.DataF
     if last_timestamp is None:
         raise ValueError(f"Нет событий с timestamp в {events_path}")
 
-    end = last_timestamp + 1
-    test_start = end - WINDOW_MS
-    valid_start = test_start - WINDOW_MS
-    cutoffs = {"valid_start": valid_start, "test_start": test_start, "end": end}
+    cutoffs = split_cutoffs(last_timestamp)
+    valid_start, test_start, end = cutoffs["valid_start"], cutoffs["test_start"], cutoffs["end"]
     conditions = {
         "train": timestamp < valid_start,
         "valid": timestamp.is_between(valid_start, test_start, closed="left"),
