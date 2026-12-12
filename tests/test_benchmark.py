@@ -26,7 +26,6 @@ from pipeline.models.storage import load_model, save_model
 from pipeline.models.top_popular import TopPopular
 from pipeline.report import (
     build_report,
-    positive_train_presence,
     read_results,
     user_funnel,
 )
@@ -130,11 +129,11 @@ class BenchmarkTests(TestCase):
 
     def test_validation_can_finish_without_a_test_file(self):
         output = run_benchmark(self.experiment, model="ALS", ks=(2,), trials=1, search=Search(factors=(2,)), threads=1)
-        self.assertEqual([path.name for path in output.iterdir()], ["ALS"])
+        self.assertEqual({path.name for path in output.iterdir()}, {"ALS", "valid_users.json"})
         folder = output / "ALS"
         self.assertEqual(
             {path.name for path in folder.iterdir()},
-            {"selection.json", "valid_metrics.csv", "valid_users.json", "optuna_trials.csv"},
+            {"selection.json", "valid_metrics.csv", "optuna_trials.csv"},
         )
         self.assertTrue((self.experiment.artifacts / "ALS" / "valid_recommendations.parquet").exists())
         selection = json.loads((folder / "selection.json").read_text())
@@ -163,13 +162,10 @@ class BenchmarkTests(TestCase):
             ("u1", "c", True), ("u2", "e", True),
             ("u5", "c", True), ("u7", "z", True),
         ]).write_parquet(test_path)
-        fold = read_evaluation(self.train_path, test_path, self.train, train_catalog=5)
-        train_users, positive_users, positive_items = positive_train_presence(
-            self.train_path, {"test": fold}
-        )
-        self.assertEqual(train_users, 6)
+        fold = read_evaluation(self.train_path, test_path, self.train)
+        self.assertEqual(fold.train_catalog, 5)
         self.assertEqual(
-            user_funnel(fold, self.train, positive_users, positive_items),
+            user_funnel(fold, self.train),
             {
                 "novel_positive_users": 4,
                 "users_with_train_history": 3,

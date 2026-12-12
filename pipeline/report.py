@@ -12,34 +12,10 @@ from .models.common import TrainingData
 from .plots import plot_metrics, plot_users
 
 
-def positive_train_presence(
-    train_path: Path, folds: dict[str, Evaluation]
-) -> tuple[int, set[str], set[str]]:
-    users = {user for fold in folds.values() for user in fold.relevant}
-    items = {item for fold in folds.values() for values in fold.relevant.values() for item in values}
-    user_ids = pl.Series(sorted(users), dtype=pl.String).implode()
-    item_ids = pl.Series(sorted(items), dtype=pl.String).implode()
-    positive = pl.col("is_positive")
-    user, item = pl.col("user_id"), pl.col("item_id")
-    count, known_users, known_items = (
-        pl.scan_parquet(train_path)
-        .select(
-            user.n_unique().alias("train_users"),
-            user.filter(positive & user.is_in(user_ids)).unique().implode(),
-            item.filter(positive & item.is_in(item_ids)).unique().implode(),
-        )
-        .collect(engine="streaming")
-        .row(0)
-    )
-    return count, set(known_users), set(known_items)
-
-
-def user_funnel(
-    fold: Evaluation, training: TrainingData, positive_users: set[str], positive_items: set[str]
-) -> dict:
+def user_funnel(fold: Evaluation, training: TrainingData) -> dict:
     targets = set(fold.relevant)
     with_history = sum(bool(history) for history in fold.histories.values())
-    positive_count = len(targets & positive_users)
+    positive_count = len(fold.positive_users)
     core_count = sum(user in training.user_index for user in targets)
     profiled = core_count + len(fold.profiles)
     available = len(fold.available)
@@ -56,7 +32,7 @@ def user_funnel(
         "lost_to_core_user_filter": positive_count - profiled,
         "lost_to_core_item_catalog": profiled - available,
         "users_available_at_n1": sum(
-            user in positive_users and bool(items & positive_items)
+            user in fold.positive_users and bool(items & fold.positive_items)
             for user, items in fold.relevant.items()
         ),
     }
@@ -92,7 +68,7 @@ def build_report(directory: Path, output: Path, include_test: bool = False) -> P
     windows, reports = {}, {}
     for window in (("valid", "test") if include_test else ("valid",)):
         frame = read_results(directory, window)
-        stats = directory / "TopPopular" / f"{window}_users.json"
+        stats = directory / f"{window}_users.json"
         windows[window] = json.loads(stats.read_text(encoding="utf-8"))
         reports[window] = [
             {"model": group["model"][0], "metrics": group.to_dicts()}

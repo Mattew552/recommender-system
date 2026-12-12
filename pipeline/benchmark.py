@@ -20,7 +20,7 @@ from .models.common import (
 )
 from .models.storage import load_model, save_model
 from .models.top_popular import TopPopular
-from .report import positive_train_presence, user_funnel
+from .report import user_funnel
 from .tuning import DEFAULT_TRIALS, MODELS, Search, Trainer, export_trials, open_study
 
 DEFAULT_KS = (3, 5, 10, 15, 20, 25, 30)
@@ -172,12 +172,10 @@ def read_selections(experiment: Experiment, protocol: dict, names, mode: str, ks
 
 def prepare_evaluation(experiment: Experiment, train: TrainingData, window: str) -> tuple[Evaluation, dict]:
     train_path = experiment.split / "train.parquet"
-    catalog = pl.scan_parquet(train_path).select(pl.col("item_id").n_unique()).collect().item()
-    fold = read_evaluation(train_path, experiment.split / f"{window}.parquet", train, catalog)
+    fold = read_evaluation(train_path, experiment.split / f"{window}.parquet", train)
     if not fold.relevant:
         raise ValueError(f"Нет новых положительных взаимодействий в {window}")
-    _, users, items = positive_train_presence(train_path, {window: fold})
-    return fold, user_funnel(fold, train, users, items)
+    return fold, user_funnel(fold, train)
 
 
 def evaluate_model(
@@ -234,10 +232,10 @@ def run_test(experiment: Experiment, trainer: Trainer, selections: dict, ks: tup
             rows = evaluate_model(experiment, models.pop(name), trainer.train, fold, ks, "test", stage)
             reports[name] = rows
             pl.DataFrame(rows).write_csv(stage / "test_metrics.csv")
-            write_json(stage / "test_users.json", funnel)
             write_json(stage / "test.json", {
                 "test_sha256": test_hash, "selection_sha256": hashes[name], "selections": hashes,
             })
+        write_json(experiment.results / "test_users.json", funnel)
         for name in reports:
             stage = Path(tmp) / name
             predictions = stage / "test_recommendations.parquet"
@@ -266,7 +264,7 @@ def tune_model(
 
 
 def run_validation(
-    experiment: Experiment, trainer: Trainer, mode: str, selected: dict, fold: Evaluation, funnel: dict, study,
+    experiment: Experiment, trainer: Trainer, mode: str, selected: dict, fold: Evaluation, study,
 ) -> None:
     protocol = selected["protocol"]
     name = protocol["model"]
@@ -295,7 +293,6 @@ def run_validation(
             write_json(work / "selection.json", selected)
         if study is not None:
             export_trials(study, work / "optuna_trials.csv")
-        write_json(work / "valid_users.json", funnel)
         pl.DataFrame(rows).write_csv(work / "valid_metrics.csv")
         for path in work.iterdir():
             path.replace(output / path.name)
@@ -332,5 +329,6 @@ def run_benchmark(
         study = None
         if mode == "tune":
             selections[name], study = tune_model(experiment, trainer, name, protocol, fold, ks, trials, search)
-        run_validation(experiment, trainer, mode, selections[name], fold, funnel, study)
+        run_validation(experiment, trainer, mode, selections[name], fold, study)
+    write_json(experiment.results / "valid_users.json", funnel)
     return experiment.results

@@ -19,10 +19,12 @@ class Evaluation:
     available: Relevance
     train_catalog: int
     profiles: dict[str, set[int]] = field(default_factory=dict)
+    positive_users: set[str] = field(default_factory=set)
+    positive_items: set[str] = field(default_factory=set)
 
 
 def read_evaluation(
-    train_path: Path, window_path: Path, training: TrainingData, train_catalog: int,
+    train_path: Path, window_path: Path, training: TrainingData, train_catalog: int | None = None,
     *, fold_in: bool = True,
 ) -> Evaluation:
     targets = (
@@ -36,6 +38,7 @@ def read_evaluation(
     users = targets["user_id"].unique()
     histories: dict[str, set[str]] = {user: set() for user in users}
     profiles: dict[str, set[int]] = {}
+    positive_users = set()
     if histories:
         train_pairs = (
             pl.scan_parquet(train_path)
@@ -46,7 +49,10 @@ def read_evaluation(
         )
         for user, item, positive in train_pairs.iter_rows():
             histories[user].add(item)
-            if fold_in and positive and user not in training.user_index and item in training.item_index:
+            if not positive:
+                continue
+            positive_users.add(user)
+            if fold_in and user not in training.user_index and item in training.item_index:
                 profiles.setdefault(user, set()).add(training.item_index[item])
 
     relevant: Relevance = {}
@@ -58,9 +64,23 @@ def read_evaluation(
         if (user in training.user_index or user in profiles) and item in training.item_index:
             available.setdefault(user, set()).add(item)
 
+    # За один проход по товарам считаем знаменатель Coverage и доступность без n-core.
+    item = pl.col("item_id")
+    positive_target = pl.col("is_positive") & item.is_in(targets["item_id"].unique().implode())
+    catalog, positive_items = (
+        pl.scan_parquet(train_path)
+        .select(
+            item.n_unique() if train_catalog is None else pl.lit(train_catalog),
+            item.filter(positive_target).unique().implode().alias("positive_items"),
+        )
+        .collect(engine="streaming")
+        .row(0)
+    )
     return Evaluation(
-        {user: histories[user] for user in relevant}, relevant, available, train_catalog,
-        {user: items for user, items in profiles.items() if user in relevant},
+        histories={user: histories[user] for user in relevant},
+        relevant=relevant, available=available, train_catalog=catalog,
+        profiles={user: items for user, items in profiles.items() if user in relevant},
+        positive_users=positive_users.intersection(relevant), positive_items=set(positive_items),
     )
 
 

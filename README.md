@@ -140,8 +140,9 @@ python -m pipeline.main report --dataset Books --experiment main --include-test
 
 | Каталог | Содержимое |
 | --- | --- |
-| `results/` в Git | `selection.json` с настройками, K и хешами, `optuna_trials.csv` для настраиваемых моделей, `valid_metrics.csv`, `valid_users.json` |
-| `results/` после отдельного запуска test | `test_metrics.csv`, `test_users.json` и `test.json` с хешами test и выбранной конфигурации |
+| `results/` в Git | `selection.json` с настройками, K и хешами, `optuna_trials.csv` для настраиваемых моделей, `valid_metrics.csv` |
+| `results/` после отдельного запуска test | `test_metrics.csv` и `test.json` с хешами test и выбранных конфигураций |
+| `results/<имя>/<категория>/n<n>/` | Общие для моделей `valid_users.json` и после финальной оценки `test_users.json` |
 | `artifacts/` локально | `model.npz` и `model.json`, `optuna.sqlite3`, `valid_recommendations.parquet` и при финальной оценке `test_recommendations.parquet` |
 | `artifacts/<имя>/<категория>/n<n>/report/` локально | `metrics.png` и `users.png` по всем моделям |
 
