@@ -5,7 +5,6 @@ from itertools import batched
 
 import numpy as np
 from implicit.cpu.als import AlternatingLeastSquares
-from implicit.cpu.topk import topk
 from scipy.sparse import csr_matrix
 from threadpoolctl import threadpool_limits
 
@@ -25,6 +24,21 @@ def binary_rows(rows: list[set[int]], columns: int) -> csr_matrix:
     indptr = np.cumsum([0, *(len(row) for row in rows)], dtype=np.int32)
     ids = np.fromiter((i for row in rows for i in sorted(row)), dtype=np.int32, count=int(indptr[-1]))
     return csr_matrix((np.ones(len(ids), dtype=np.float32), ids, indptr), shape=(len(rows), columns))
+
+
+def top_items(scores: np.ndarray, seen: set[int], k: int) -> list[tuple[int, float]]:
+    """Выбрать до K новых товаров. При равных оценках первым идёт меньший ID."""
+    k = min(k, len(scores) - len(seen))
+    if k <= 0:
+        return []
+    scores[list(seen)] = -np.inf
+    # Сначала определяем порог, затем разрешаем ничьи до усечения списка.
+    cutoff = np.partition(scores, -k)[-k]
+    better = np.flatnonzero(scores > cutoff)
+    tied = np.flatnonzero(scores == cutoff)[: k - len(better)]
+    ids = np.concatenate((better, tied))
+    order = np.lexsort((ids, -scores[ids]))
+    return [(int(item), float(scores[item])) for item in ids[order]]
 
 
 class ALS:
@@ -76,16 +90,8 @@ class ALS:
                 if missing:
                     likes = binary_rows([users[i].positive for i in missing], self.item_count)
                     vectors[missing] = self.model.recalculate_user(np.arange(len(missing)), likes)
-                mask = binary_rows([user.seen for user in users], self.item_count)
-                ids, scores = topk(
-                    self.model.item_factors, vectors, min(k, self.item_count),
-                    filter_query_items=mask, num_threads=self.model.num_threads,
-                )
-                for idx, user, items, values in zip(indexes, users, ids, scores, strict=True):
-                    ranking = [
-                        (int(item), float(score))
-                        for item, score in zip(items, values, strict=True)
-                        if 0 <= item < self.item_count and item not in user.seen
-                    ]
-                    output[idx] = sorted(ranking, key=lambda entry: (-entry[1], entry[0]))
+                # В памяти только оценки одного батча, независимо от числа пользователей.
+                scores = vectors @ self.model.item_factors.T
+                for idx, user, row in zip(indexes, users, scores, strict=True):
+                    output[idx] = top_items(row, user.seen, k)
         return output

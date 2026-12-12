@@ -6,13 +6,21 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+import numpy as np
 import polars as pl
+from scipy.sparse import csr_matrix
 
 from pipeline.benchmark import Experiment, run_benchmark
 from pipeline.core import build_core
 from pipeline.evaluate import metrics, read_evaluation
 from pipeline.models.als import ALS, ALSParams
-from pipeline.models.common import load_training, recommend, recommendation_frame
+from pipeline.models.common import (
+    Query,
+    TrainingData,
+    load_training,
+    recommend,
+    recommendation_frame,
+)
 from pipeline.models.item_knn import ItemKNN, cosine_graph
 from pipeline.models.storage import load_model, save_model
 from pipeline.models.top_popular import TopPopular
@@ -98,6 +106,19 @@ class BenchmarkTests(TestCase):
                 elif isinstance(model, TopPopular):
                     self.assertEqual(recs["u1"][0][1], 3.0)
                     self.assertNotIn("d", dict(recommend(model, self.train, {"u5": {"d", "e"}}, 4)["u5"]))
+
+    def test_als_ties_have_the_same_prefix_at_every_k(self):
+        scores = np.array([1] * 11 + [2] * 3 + [0] * 16, dtype=np.float32)
+        train = TrainingData({}, {}, [], csr_matrix((1, len(scores))))
+        factors = (np.ones((1, 1), dtype=np.float32), scores[:, None])
+        model = ALS(train, ALSParams(factors=1), 1, 2, factors=factors)
+        queries = [Query(0, set()), Query(0, {0, 11}), Query(0, set(range(29)))]
+        full = model.rank(queries, 30)
+        self.assertEqual([item for item, _ in full[0][:10]], [11, 12, 13, *range(7)])
+        self.assertEqual([item for item, _ in full[1][:4]], [12, 13, 1, 2])
+        self.assertEqual(full[2], [(29, 0.0)])
+        for k in (1, 3, 10, 20, 40):
+            self.assertEqual(model.rank(queries, k), [row[:k] for row in full])
 
     def test_rank_discount_and_empty_results(self):
         report = metrics(self.evaluation, {"u1": [("b", 2.0), ("c", 1.0)]}, k=2)
