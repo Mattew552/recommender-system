@@ -44,7 +44,17 @@ class ALS:
             self.model.user_factors, self.model.item_factors = factors
         elif self.item_count:
             with threadpool_limits(limits=1, user_api="blas"):
-                self.model.fit(train.interactions, show_progress=False, callback=callback)
+                def report(epoch, *_):
+                    # Отдельная оболочка без кеша YᵀY от предыдущей итерации.
+                    snapshot = ALS(
+                        train, params, threads, batch_size,
+                        factors=(self.model.user_factors, self.model.item_factors),
+                    )
+                    callback(snapshot, epoch + 1)
+
+                self.model.fit(
+                    train.interactions, show_progress=False, callback=report if callback else None
+                )
 
     def rank(self, queries: list[Query], k: int) -> list[list[tuple[int, float]]]:
         output: list[list[tuple[int, float]]] = [[] for _ in queries]
