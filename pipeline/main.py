@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 
 import polars as pl
 
-from .benchmark import DEFAULT_CORE, Experiment, run_benchmark
+from .analysis import event_summary, sample_summary
+from .benchmark import DEFAULT_CORE, Experiment, run_benchmark, write_json
 from .core import build_core
 from .download import DATASETS, download, find_source
 from .split import SPLIT_NAMES, split
@@ -50,10 +51,12 @@ def run(dataset: str, source: Path, output_dir: Path) -> None:
         work = Path(temp_dir)
         report = transform(source, work / "events.parquet")
         print_quality(dataset, report)
+        write_json(work / "quality.json", report)
         cutoffs, summary = split(work / "events.parquet", work)
         for name in ("events", *SPLIT_NAMES):
             staged = work / f"{name}.parquet"
             staged.replace(output_dir / staged.name)
+        (work / "quality.json").replace(output_dir / "quality.json")
     print_splits(dataset, cutoffs, summary)
 
 
@@ -92,6 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("split", "Разделить готовый events.parquet"),
         ("run", "Очистить локальные отзывы и разделить события"),
         ("core", "Отобрать пользователей и товары по числу отзывов в train"),
+        ("analyze", "Сохранить сводки и помесячную статистику для ноутбуков"),
         ("benchmark", "Подобрать настройки на valid и оценить модели"),
         ("report", "Построить диагностику пользователей и графики benchmark"),
     ):
@@ -99,9 +103,9 @@ def build_parser() -> argparse.ArgumentParser:
         subparser.add_argument("--dataset", required=True, choices=DATASETS)
         subparser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="Каталог данных")
 
-        if command in {"core", "benchmark", "report"}:
+        if command in {"core", "analyze", "benchmark", "report"}:
             subparser.add_argument("--n-core", type=positive_int, default=DEFAULT_CORE)
-        if command in {"benchmark", "report"}:
+        if command in {"analyze", "benchmark", "report"}:
             subparser.add_argument("--experiment", default="main")
         if command == "report":
             subparser.add_argument("--include-test", action="store_true")
@@ -127,9 +131,20 @@ def main() -> None:
                 print(key, report[key])
             if report["status"] != "ok":
                 print("Ядро пустое." if report["status"] == "empty" else "Ядро очень маленькое.")
-        elif args.command in {"benchmark", "report"}:
+        elif args.command in {"analyze", "benchmark", "report"}:
             experiment = Experiment(args.dataset, args.n_core, args.experiment, data_dir=args.data_dir)
-            if args.command == "report":
+            if args.command == "analyze":
+                protocol = experiment.protocol()
+                stats = sample_summary(experiment.split, experiment.core)
+                stats["core"] = protocol["core"]
+                experiment.results.mkdir(parents=True, exist_ok=True)
+                write_json(experiment.results / "sample.json", stats)
+                write_json(experiment.results.parent / "events_summary.json", event_summary(events_path))
+                quality = output_dir / "quality.json"
+                if quality.exists():
+                    (experiment.results.parent / quality.name).write_bytes(quality.read_bytes())
+                print(experiment.results)
+            elif args.command == "report":
                 from .report import build_report
 
                 print(build_report(experiment.results, experiment.artifacts / "report", args.include_test))
@@ -145,7 +160,9 @@ def main() -> None:
         else:
             source = find_source(args.dataset, args.data_dir)
             if args.command == "transform":
-                print_quality(args.dataset, transform(source, events_path))
+                quality = transform(source, events_path)
+                write_json(output_dir / "quality.json", quality)
+                print_quality(args.dataset, quality)
             else:
                 run(args.dataset, source, output_dir)
     except (OSError, ValueError, RuntimeError, HTTPException, pl.exceptions.PolarsError) as error:
