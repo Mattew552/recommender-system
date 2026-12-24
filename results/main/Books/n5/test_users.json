@@ -1,0 +1,27 @@
+{
+  "raw": {
+    "users": 531667,
+    "items": 342886,
+    "rows": 809877
+  },
+  "warm": {
+    "users": 13066,
+    "items": 15684,
+    "rows": 26969
+  },
+  "positive": {
+    "users": 11691,
+    "items": 13936,
+    "rows": 23077
+  },
+  "pairs": {
+    "users": 11691,
+    "items": 13936,
+    "rows": 23077
+  },
+  "novel": {
+    "users": 11691,
+    "items": 13936,
+    "rows": 23077
+  }
+}

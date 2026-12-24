@@ -1,0 +1,9 @@
+{
+  "test_sha256": "5ecf27f522a0518a81b93ad559cd68094b4696630aad3ceeb6c897e791b6aa71",
+  "selection_sha256": "b6c44431f9388bdb2534e5f9f70daa2e909a70dbc159852f6bda20022d0afba3",
+  "selections": {
+    "TopPopular": "b6c44431f9388bdb2534e5f9f70daa2e909a70dbc159852f6bda20022d0afba3",
+    "ItemKNN": "9fdbc229ac5d721411df97bbea86cbc3648768a2f27182fef0744c0a52b9a420",
+    "ALS": "4cbcdfd00f5ac1c0f9d9a563c666abd5747177853658425867e5909485508fb3"
+  }
+}
