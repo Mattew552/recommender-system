@@ -1,0 +1,58 @@
+{
+  "protocol": {
+    "version": 2,
+    "dataset": "Beauty_and_Personal_Care",
+    "core": {
+      "n": 5,
+      "filter": "single_pass_all_reviews",
+      "before": {
+        "users": 4449210,
+        "items": 461554,
+        "rows": 7159183
+      },
+      "eligible_ids": {
+        "users": 161367,
+        "items": 160264
+      },
+      "joined": {
+        "users": 161327,
+        "items": 136658,
+        "rows": 1256430
+      },
+      "positive": {
+        "users": 159287,
+        "items": 127052,
+        "rows": 986238
+      },
+      "after": {
+        "users": 159287,
+        "items": 127052,
+        "pairs": 978331
+      },
+      "status": "ok",
+      "train_sha256": "a0c12f1937a76b67a96fc07295a61dab4c6d91d4f4cc1d202b4b7224cf132574",
+      "core_sha256": "c85b81f234d9fd09859c7049035acab8daab59b8cc594ac83cfff51aa790d5fd"
+    },
+    "valid_sha256": "b94bffa4b9ffd104ef512c1481fcf16ab5badd1bbe683487303466b5e9e4164b",
+    "objective": "macro NDCG@10",
+    "cohort": "positive_train_ids",
+    "model": "ALS"
+  },
+  "parameters": {
+    "factors": 32,
+    "alpha": 20.0,
+    "regularization": 0.1,
+    "iterations": 10,
+    "seed": 42
+  },
+  "ks": [
+    3,
+    5,
+    10,
+    15,
+    20,
+    25,
+    30
+  ],
+  "best_trial": 1
+}

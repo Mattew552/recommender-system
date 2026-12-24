@@ -1,0 +1,54 @@
+{
+  "protocol": {
+    "version": 2,
+    "dataset": "Toys_and_Games",
+    "core": {
+      "n": 5,
+      "filter": "single_pass_all_reviews",
+      "before": {
+        "users": 2907507,
+        "items": 399842,
+        "rows": 4368172
+      },
+      "eligible_ids": {
+        "users": 84290,
+        "items": 136391
+      },
+      "joined": {
+        "users": 84056,
+        "items": 108173,
+        "rows": 590548
+      },
+      "positive": {
+        "users": 83145,
+        "items": 101088,
+        "rows": 500286
+      },
+      "after": {
+        "users": 83145,
+        "items": 101088,
+        "pairs": 496189
+      },
+      "status": "ok",
+      "train_sha256": "82b640610ffb83921b5c7ea3ebd76a3bee07018754d39f5b18bf52a0ec1be5c0",
+      "core_sha256": "5005777b04c30127989bcd009a42cb889ec4d24313cc7d7dc6af98038674a1c2"
+    },
+    "valid_sha256": "0b12a5c673d9f37d924ab671e438f1bde6161df18abff92482caf82e6e38b1a6",
+    "objective": "macro NDCG@10",
+    "cohort": "positive_train_ids",
+    "model": "ItemKNN"
+  },
+  "parameters": {
+    "neighbors": 289
+  },
+  "ks": [
+    3,
+    5,
+    10,
+    15,
+    20,
+    25,
+    30
+  ],
+  "best_trial": 24
+}

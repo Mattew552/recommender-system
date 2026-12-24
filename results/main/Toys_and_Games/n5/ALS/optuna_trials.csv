@@ -1,0 +1,16 @@
+trial,status,ndcg10,parameters,intermediate,best
+0,COMPLETE,0.002458758693322445,"{""alpha"": 1.0, ""factors"": 16, ""iterations"": 10, ""regularization"": 0.1}",{},false
+1,COMPLETE,0.006249506779928228,"{""alpha"": 20.0, ""factors"": 32, ""iterations"": 10, ""regularization"": 0.1}","{""2"": 0.0018969952143898905, ""6"": 0.005211973503739662}",true
+2,PRUNED,,"{""alpha"": 40.0, ""factors"": 64, ""iterations"": 10, ""regularization"": 0.05}","{""2"": 0.0013578547245737768}",false
+3,PRUNED,,"{""alpha"": 1.427509910949546, ""factors"": 16, ""iterations"": 10, ""regularization"": 0.02154807546828438}","{""2"": 0.0017978180462127546}",false
+4,PRUNED,,"{""alpha"": 32.82099396679955, ""factors"": 16, ""iterations"": 20, ""regularization"": 0.00869422363229751}","{""2"": 0.0013449409822424326}",false
+5,PRUNED,,"{""alpha"": 5.045864823572295, ""factors"": 32, ""iterations"": 20, ""regularization"": 0.1326830404189545}","{""2"": 0.002191656580472242, ""6"": 0.004315623938664527}",false
+6,PRUNED,,"{""alpha"": 64.09683368741086, ""factors"": 32, ""iterations"": 5, ""regularization"": 0.915392910204423}","{""2"": 0.0015526189988879374}",false
+7,COMPLETE,0.006048030060419809,"{""alpha"": 13.113281984347388, ""factors"": 32, ""iterations"": 10, ""regularization"": 0.2637189193247403}","{""2"": 0.0020295218552833344, ""6"": 0.0052346939445625075}",false
+8,PRUNED,,"{""alpha"": 2.285286317731675, ""factors"": 32, ""iterations"": 20, ""regularization"": 0.00609970363817591}","{""2"": 0.00222577183034473, ""6"": 0.0036925000600562603}",false
+9,COMPLETE,0.0038169218038973194,"{""alpha"": 3.412110657087125, ""factors"": 32, ""iterations"": 5, ""regularization"": 0.001601862697791946}","{""2"": 0.002169935513014334}",false
+10,PRUNED,,"{""alpha"": 23.519440783085148, ""factors"": 32, ""iterations"": 5, ""regularization"": 0.0019251594407535644}","{""2"": 0.0019005521425056336}",false
+11,PRUNED,,"{""alpha"": 8.248851425094088, ""factors"": 32, ""iterations"": 10, ""regularization"": 0.8014078553570021}","{""2"": 0.0020878875153715233}",false
+12,PRUNED,,"{""alpha"": 22.991852804640985, ""factors"": 32, ""iterations"": 10, ""regularization"": 0.08931281977194316}","{""2"": 0.0018927891519902212}",false
+13,COMPLETE,0.004121552361975428,"{""alpha"": 7.280119701152419, ""factors"": 32, ""iterations"": 5, ""regularization"": 0.033545749165866626}","{""2"": 0.002141040192826382}",false
+14,PRUNED,,"{""alpha"": 54.02933938911429, ""factors"": 16, ""iterations"": 15, ""regularization"": 0.8730709693349825}","{""2"": 0.001252195831147026}",false

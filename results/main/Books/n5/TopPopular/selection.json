@@ -1,0 +1,52 @@
+{
+  "protocol": {
+    "version": 2,
+    "dataset": "Books",
+    "core": {
+      "n": 5,
+      "filter": "single_pass_all_reviews",
+      "before": {
+        "users": 2074424,
+        "items": 969660,
+        "rows": 3618671
+      },
+      "eligible_ids": {
+        "users": 88561,
+        "items": 128412
+      },
+      "joined": {
+        "users": 85037,
+        "items": 102614,
+        "rows": 692068
+      },
+      "positive": {
+        "users": 83182,
+        "items": 99235,
+        "rows": 609159
+      },
+      "after": {
+        "users": 83182,
+        "items": 99235,
+        "pairs": 609133
+      },
+      "status": "ok",
+      "train_sha256": "11826846f1509bbd74a1a47abf597f52ea983fa3790208c5b82177237c9e80d7",
+      "core_sha256": "37b1fb29360b90ca3aef0b1b89dfab31f3b91d5cb64cc42ccb538faed974b0df"
+    },
+    "valid_sha256": "e1c136b733c8c0d4857b7449c10a1dba7d4cb55c24c6d94462dc8b9c0172634f",
+    "objective": "macro NDCG@10",
+    "cohort": "positive_train_ids",
+    "model": "TopPopular"
+  },
+  "parameters": {},
+  "ks": [
+    3,
+    5,
+    10,
+    15,
+    20,
+    25,
+    30
+  ],
+  "best_trial": null
+}

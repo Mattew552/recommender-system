@@ -1,0 +1,16 @@
+trial,status,ndcg10,parameters,intermediate,best
+0,COMPLETE,0.011431981914761675,"{""alpha"": 1.0, ""factors"": 16, ""iterations"": 10, ""regularization"": 0.1}",{},false
+1,COMPLETE,0.01931813811143377,"{""alpha"": 20.0, ""factors"": 32, ""iterations"": 10, ""regularization"": 0.1}","{""2"": 0.011357851001839642, ""6"": 0.019447438174179113}",false
+2,COMPLETE,0.024050110111874287,"{""alpha"": 40.0, ""factors"": 64, ""iterations"": 10, ""regularization"": 0.05}","{""2"": 0.016390960020481894, ""6"": 0.02423715015838918}",true
+3,PRUNED,,"{""alpha"": 1.427509910949546, ""factors"": 16, ""iterations"": 10, ""regularization"": 0.02154807546828438}","{""2"": 0.007824841442408347}",false
+4,PRUNED,,"{""alpha"": 32.82099396679955, ""factors"": 16, ""iterations"": 20, ""regularization"": 0.00869422363229751}","{""2"": 0.008377052283434511}",false
+5,PRUNED,,"{""alpha"": 5.045864823572295, ""factors"": 32, ""iterations"": 20, ""regularization"": 0.1326830404189545}","{""2"": 0.010649270232048315}",false
+6,COMPLETE,0.023136049171347612,"{""alpha"": 19.963836458805137, ""factors"": 64, ""iterations"": 5, ""regularization"": 0.6037556038347925}","{""2"": 0.016721306717977266}",false
+7,PRUNED,,"{""alpha"": 1.0454274157858376, ""factors"": 64, ""iterations"": 15, ""regularization"": 0.0011161174024193893}","{""2"": 0.01277752105771089}",false
+8,PRUNED,,"{""alpha"": 67.28159875036056, ""factors"": 64, ""iterations"": 10, ""regularization"": 0.008169866519792778}","{""2"": 0.015682861376793113}",false
+9,PRUNED,,"{""alpha"": 3.4932824842566097, ""factors"": 64, ""iterations"": 5, ""regularization"": 0.0015870679100910383}","{""2"": 0.014366379424568419}",false
+10,PRUNED,,"{""alpha"": 7.194349943772622, ""factors"": 64, ""iterations"": 20, ""regularization"": 0.0033536549474577075}","{""2"": 0.015475135150149043}",false
+11,COMPLETE,0.02397064720131416,"{""alpha"": 33.51841028680521, ""factors"": 64, ""iterations"": 5, ""regularization"": 0.9650697153654737}","{""2"": 0.016624412212986498}",false
+12,COMPLETE,0.024002186911331422,"{""alpha"": 53.43571778898716, ""factors"": 64, ""iterations"": 15, ""regularization"": 0.3864634688144033}","{""2"": 0.01604818336258043, ""6"": 0.024283049237394348}",false
+13,PRUNED,,"{""alpha"": 22.73937032226622, ""factors"": 64, ""iterations"": 15, ""regularization"": 0.13081706639693946}","{""2"": 0.01659097235252122, ""6"": 0.023431330731179444}",false
+14,PRUNED,,"{""alpha"": 86.47613124322896, ""factors"": 64, ""iterations"": 20, ""regularization"": 0.34827582320322836}","{""2"": 0.015261236819214848}",false
