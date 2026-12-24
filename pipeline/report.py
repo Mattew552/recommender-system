@@ -7,35 +7,7 @@ from tempfile import TemporaryDirectory
 import polars as pl
 
 from .core import file_hash
-from .evaluate import Evaluation
-from .models.common import TrainingData
 from .plots import plot_metrics, plot_users
-
-
-def user_funnel(fold: Evaluation, training: TrainingData) -> dict:
-    targets = set(fold.relevant)
-    with_history = sum(bool(history) for history in fold.histories.values())
-    positive_count = len(fold.positive_users)
-    core_count = sum(user in training.user_index for user in targets)
-    profiled = core_count + len(fold.profiles)
-    available = len(fold.available)
-    return {
-        "novel_positive_users": len(targets),
-        "users_with_train_history": with_history,
-        "users_with_positive_train_history": positive_count,
-        "users_in_core": core_count,
-        "users_folded_in": len(fold.profiles),
-        "users_with_profile": profiled,
-        "users_with_relevant_core_items": available,
-        "lost_to_cold_start": len(targets) - with_history,
-        "lost_without_positive_history": with_history - positive_count,
-        "lost_to_core_user_filter": positive_count - profiled,
-        "lost_to_core_item_catalog": profiled - available,
-        "users_available_at_n1": sum(
-            user in fold.positive_users and bool(items & fold.positive_items)
-            for user, items in fold.relevant.items()
-        ),
-    }
 
 
 def read_model_result(folder: Path, window: str) -> tuple[dict, pl.DataFrame]:

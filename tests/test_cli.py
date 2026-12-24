@@ -18,7 +18,7 @@ class CliTests(TestCase):
         job = Experiment("Books", root=root)
         job.split.mkdir(parents=True)
         schema = ["user_id", "item_id", "is_positive"]
-        rows = [(str(i), str(j), True) for i in range(5) for j in range(5) if i != j]
+        rows = [(str(i), str(j), True) for i in range(6) for j in range(6) if i != j]
         rows.extend([("outside", "0", True), ("outside", "2", False)])
         pl.DataFrame(rows, schema=schema, orient="row").write_parquet(job.split / "train.parquet")
         validation = pl.DataFrame(
@@ -36,7 +36,7 @@ class CliTests(TestCase):
             ):
                 main()
             if command != "core":
-                self.assertEqual(factory.call_args.args[1], 4)
+                self.assertEqual(factory.call_args.args[1], 5)
 
         cli("core")
         self.assertTrue((job.core / "train_core.parquet").exists())
@@ -45,7 +45,7 @@ class CliTests(TestCase):
         cli("report")
         before = read_results(job.results)
         self.assertEqual(before.height, 6)
-        self.assertEqual(before.filter(pl.col("model") == "ALS")["empty_lists"].to_list(), [1, 1])
+        self.assertEqual(before.filter(pl.col("model") == "ALS")["empty_lists"].to_list(), [0, 0])
         cli("benchmark", "--load", "--threads", "1")
         self.assertTrue(before.equals(read_results(job.results)))
         validation.write_parquet(job.split / "test.parquet")

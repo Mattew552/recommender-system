@@ -20,7 +20,6 @@ from .models.common import (
 )
 from .models.storage import load_model, save_model
 from .models.top_popular import TopPopular
-from .report import user_funnel
 from .tuning import DEFAULT_TRIALS, MODELS, Search, Trainer, export_trials, open_study
 
 DEFAULT_KS = (3, 5, 10, 15, 20, 25, 30)
@@ -66,7 +65,8 @@ class Experiment:
     def protocol(self) -> dict:
         core = json.loads((self.core / "core.json").read_text(encoding="utf-8"))
         if (
-            core["n"] != self.n
+            core.get("filter") != "single_pass_all_reviews"
+            or core["n"] != self.n
             or file_hash(self.split / "train.parquet") != core["train_sha256"]
             or file_hash(self.core / "train_core.parquet") != core["core_sha256"]
         ):
@@ -74,9 +74,9 @@ class Experiment:
         if core["status"] == "empty":
             raise ValueError("Ядро пустое. Выберите меньшее n.")
         return {
-            "version": 1, "dataset": self.dataset, "core": core,
+            "version": 2, "dataset": self.dataset, "core": core,
             "valid_sha256": file_hash(self.split / "valid.parquet"),
-            "objective": "macro NDCG@10", "fold_in": True,
+            "objective": "macro NDCG@10", "cohort": "positive_train_ids",
         }
 
 
@@ -84,8 +84,7 @@ def metric_row(dataset: str, n: int, name: str, window: str, report: dict) -> di
     return {
         "dataset": dataset, "n": n, "model": name, "window": window, "k": report["k"],
         **report["all"],
-        **{f"available_{key}": value for key, value in report["available"].items()},
-        **{key: value for key, value in report.items() if key not in {"k", "all", "available"}},
+        **{key: value for key, value in report.items() if key not in {"k", "all"}},
     }
 
 
@@ -170,19 +169,19 @@ def read_selections(experiment: Experiment, protocol: dict, names, mode: str, ks
     return {name: selections[name] for name in names}, ks
 
 
-def prepare_evaluation(experiment: Experiment, train: TrainingData, window: str) -> tuple[Evaluation, dict]:
+def prepare_evaluation(experiment: Experiment, train: TrainingData, window: str, catalog: int) -> Evaluation:
     train_path = experiment.split / "train.parquet"
-    fold = read_evaluation(train_path, experiment.split / f"{window}.parquet", train)
+    fold = read_evaluation(train_path, experiment.split / f"{window}.parquet", train, catalog)
     if not fold.relevant:
         raise ValueError(f"Нет новых положительных взаимодействий в {window}")
-    return fold, user_funnel(fold, train)
+    return fold
 
 
 def evaluate_model(
     experiment: Experiment, model: Generator, train: TrainingData, fold: Evaluation,
     ks, window: str, local: Path, study=None,
 ) -> list[dict]:
-    results = recommend(model, train, fold.histories, max(ks), fold.profiles)
+    results = recommend(model, train, fold.histories, max(ks))
     if study is not None and max(ks) >= 10:
         value = metrics(fold, results, 10)["all"]["ndcg"]
         if not isclose(value, study.best_value, abs_tol=1e-10):
@@ -222,7 +221,8 @@ def run_test(experiment: Experiment, trainer: Trainer, selections: dict, ks: tup
         return
 
     hashes = selection_hashes(experiment.results)
-    fold, funnel = prepare_evaluation(experiment, trainer.train, "test")
+    catalog = next(iter(selections.values()))["protocol"]["core"]["joined"]["items"]
+    fold = prepare_evaluation(experiment, trainer.train, "test", catalog)
     # Не публикуем метрики и выдачи по одной модели во время расчёта остальных.
     reports = {}
     with TemporaryDirectory(dir=experiment.artifacts) as tmp:
@@ -235,7 +235,7 @@ def run_test(experiment: Experiment, trainer: Trainer, selections: dict, ks: tup
             write_json(stage / "test.json", {
                 "test_sha256": test_hash, "selection_sha256": hashes[name], "selections": hashes,
             })
-        write_json(experiment.results / "test_users.json", funnel)
+        write_json(experiment.results / "test_users.json", fold.stages)
         for name in reports:
             stage = Path(tmp) / name
             predictions = stage / "test_recommendations.parquet"
@@ -323,12 +323,12 @@ def run_benchmark(
         run_test(experiment, trainer, selections, ks, frozen)
         return experiment.results
 
-    fold, funnel = prepare_evaluation(experiment, train, "valid")
+    fold = prepare_evaluation(experiment, train, "valid", protocol["core"]["joined"]["items"])
     for name in names:
         print(f"{experiment.dataset}, {name}, {mode}", flush=True)
         study = None
         if mode == "tune":
             selections[name], study = tune_model(experiment, trainer, name, protocol, fold, ks, trials, search)
         run_validation(experiment, trainer, mode, selections[name], fold, study)
-    write_json(experiment.results / "valid_users.json", funnel)
+    write_json(experiment.results / "valid_users.json", fold.stages)
     return experiment.results

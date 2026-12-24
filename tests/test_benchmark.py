@@ -27,7 +27,6 @@ from pipeline.models.top_popular import TopPopular
 from pipeline.report import (
     build_report,
     read_results,
-    user_funnel,
     validation_summary,
     validation_tables,
 )
@@ -48,7 +47,7 @@ class BenchmarkTests(TestCase):
             ("u2", "a"), ("u2", "b"), ("u2", "c"),
             ("u3", "b"), ("u3", "c"), ("u3", "d"),
             ("u4", "c"), ("u4", "d"),
-            ("u5", "d"), ("u5", "e"), ("u6", "e"),
+            ("u5", "d"), ("u6", "e"),
         ]
         self.train_path = self.directory / "train.parquet"
         interactions([(*pair, True) for pair in positive] + [("u1", "d", False)]).write_parquet(self.train_path)
@@ -63,12 +62,10 @@ class BenchmarkTests(TestCase):
                 ("u7", "b", False),
             ]
         ).write_parquet(self.valid)
-        self.evaluation = read_evaluation(self.train_path, self.valid, self.train, train_catalog=5)
+        self.evaluation = read_evaluation(self.train_path, self.valid, self.train, train_catalog=4)
 
     def test_generators_exclude_all_train_items_and_metrics_match_manual_example(self):
-        self.assertEqual(self.core["iterations"], 3)
-        self.assertEqual(self.evaluation.relevant, {"u1": {"c", "x"}, "u7": {"z"}})
-        self.assertEqual(self.evaluation.available, {"u1": {"c"}})
+        self.assertEqual(self.evaluation.relevant, {"u1": {"c"}})
         self.assertEqual(self.evaluation.histories["u1"], {"a", "b", "d"})
         self.assertEqual(set(self.train.user_index), {"u1", "u2", "u3", "u4"})
 
@@ -83,20 +80,17 @@ class BenchmarkTests(TestCase):
                 recs = recommend(model, self.train, self.evaluation.histories, k=2)
                 self.assertEqual([item for item, _ in recs["u1"]], ["c"])
 
-                expected_cold = ["b", "c"] if isinstance(model, TopPopular) else []
-                self.assertEqual([item for item, _ in recs["u7"]], expected_cold)
                 for user, items in recs.items():
                     ids = [item for item, _ in items]
                     self.assertEqual(len(ids), len(set(ids)))
                     self.assertFalse(set(ids) & self.evaluation.histories[user])
 
                 report = metrics(self.evaluation, recs, k=2)
-                self.assertEqual(report["all"]["recall"], 0.25)
-                self.assertAlmostEqual(report["all"]["ndcg"], 0.5 / (1 + 1 / log2(3)))
-                self.assertEqual(report["available"], {"users": 1, "pairs": 1, "recall": 1.0, "ndcg": 1.0})
-                self.assertEqual(report["empty_lists"], 0 if expected_cold else 1)
-                self.assertEqual(report["short_lists"], 1 if expected_cold else 2)
-                self.assertEqual(report["coverage"], 0.4 if expected_cold else 0.2)
+                self.assertEqual(report["all"]["recall"], 1.0)
+                self.assertEqual(report["all"]["ndcg"], 1.0)
+                self.assertEqual(report["empty_lists"], 0)
+                self.assertEqual(report["short_lists"], 1)
+                self.assertEqual(report["coverage"], 0.25)
                 self.assertEqual(
                     recommendation_frame(model.name, recs).columns,
                     ["user_id", "item_id", "model", "rank", "score"],
@@ -122,7 +116,9 @@ class BenchmarkTests(TestCase):
             self.assertEqual(model.rank(queries, k), [row[:k] for row in full])
 
     def test_rank_discount_and_empty_results(self):
+        self.evaluation.relevant = {"u1": {"c", "d"}, "u2": {"d"}}
         report = metrics(self.evaluation, {"u1": [("b", 2.0), ("c", 1.0)]}, k=2)
+        self.assertEqual(report["all"]["recall"], 0.25)
         self.assertAlmostEqual(report["all"]["ndcg"], 0.5 / (log2(3) + 1))
         empty = metrics(self.evaluation, {}, k=2)
         self.assertEqual(empty["all"], {"users": 2, "pairs": 3, "recall": 0.0, "ndcg": 0.0})
@@ -158,31 +154,22 @@ class BenchmarkTests(TestCase):
         for f, data in frozen.items():
             self.assertEqual(f.read_bytes(), data)
 
-    def test_user_losses_are_attributed_to_history_core_or_catalog(self):
-        test_path = self.directory / "test.parquet"
+    def test_window_counts_and_exclusion_of_cold_ids(self):
+        self.assertEqual(self.evaluation.stages, {
+            "raw": {"users": 3, "items": 6, "rows": 7},
+            "warm": {"users": 2, "items": 3, "rows": 4},
+            "positive": {"users": 2, "items": 3, "rows": 4},
+            "pairs": {"users": 2, "items": 3, "rows": 3},
+            "novel": {"users": 1, "items": 1, "rows": 1},
+        })
         interactions([
-            ("u1", "c", True), ("u2", "e", True),
-            ("u5", "c", True), ("u7", "z", True),
-        ]).write_parquet(test_path)
-        fold = read_evaluation(self.train_path, test_path, self.train)
-        self.assertEqual(fold.train_catalog, 5)
-        self.assertEqual(
-            user_funnel(fold, self.train),
-            {
-                "novel_positive_users": 4,
-                "users_with_train_history": 3,
-                "users_with_positive_train_history": 3,
-                "users_in_core": 2,
-                "users_folded_in": 1,
-                "users_with_profile": 3,
-                "users_with_relevant_core_items": 2,
-                "lost_to_cold_start": 1,
-                "lost_without_positive_history": 0,
-                "lost_to_core_user_filter": 0,
-                "lost_to_core_item_catalog": 1,
-                "users_available_at_n1": 3,
-            },
-        )
+            ("u1", "c", True), ("u2", "e", True), ("u5", "c", True),
+            ("u7", "a", True), ("u4", "a", False), ("u1", "d", True),
+        ]).write_parquet(self.valid)
+        fold = read_evaluation(self.train_path, self.valid, self.train, 4)
+        self.assertEqual(fold.relevant, {"u1": {"c"}})
+        self.assertEqual(fold.stages["warm"]["rows"], 3)
+        self.assertEqual(fold.stages["positive"]["rows"], 2)
 
     def test_test_run_uses_saved_validation_selection(self):
         output = run_benchmark(self.experiment, ks=(2,), trials=1, threads=1)
@@ -274,30 +261,12 @@ class BenchmarkTests(TestCase):
         with self.assertRaises(ValueError):
             Experiment("demo", name="../unsafe")
 
-    def test_fold_in_uses_only_positive_core_items_but_masks_all_ratings(self):
-        rows = [("u5", "c", False), ("u5", "d", True), ("u8", "a", False)]
-        pl.concat([pl.read_parquet(self.train_path), interactions(rows)]).write_parquet(self.train_path)
-        interactions([("u5", "b", True), ("u6", "b", True), ("u8", "b", True),
-                      ("u7", "b", True), ("u1", "c", True)]).write_parquet(self.valid)
-        fold = read_evaluation(self.train_path, self.valid, self.train, 5)
-        self.assertEqual(fold.profiles, {"u5": {self.train.item_index["d"]}})
-        self.assertEqual(fold.available, {"u5": {"b"}, "u1": {"c"}})
+    def test_no_profile_reconstruction_for_excluded_users(self):
         for model in [
             ItemKNN(self.train, cosine_graph(self.train, 3, 1), 3),
-            ALS(self.train, ALSParams(factors=2, iterations=4, alpha=10), 1, 3),
+            ALS(self.train, ALSParams(factors=2, iterations=4), 1, 3),
         ]:
-            with self.subTest(model=model.name):
-                before = recommend(model, self.train, fold.histories, 4)
-                after = recommend(model, self.train, fold.histories, 4, fold.profiles)
-                self.assertEqual(before["u5"], [])
-                self.assertIn("b", dict(after["u5"]))
-                self.assertFalse(set(dict(after["u5"])) & {"c", "d", "e"})
-                self.assertEqual(before["u1"], after["u1"])
-                for user in ("u6", "u7", "u8"):
-                    self.assertEqual(after[user], [])
-        disabled = read_evaluation(self.train_path, self.valid, self.train, 5, fold_in=False)
-        self.assertFalse(disabled.profiles)
-        self.assertEqual(disabled.relevant, fold.relevant)
+            self.assertEqual(recommend(model, self.train, {"u5": {"d"}}, 4), {"u5": []})
 
     def test_checkpoints_match_predictions_without_fitting(self):
         params = ALSParams(factors=3, alpha=20, iterations=3)
@@ -309,11 +278,10 @@ class BenchmarkTests(TestCase):
         for model, config in snapshots:
             directory = self.directory / model.name
             histories = {"u1": {"a", "b", "d"}, "u5": {"d", "e"}}
-            profiles = {"u5": {self.train.item_index["d"]}}
-            expected = recommend(model, self.train, histories, 3, profiles)
+            expected = recommend(model, self.train, histories, 3)
             save_model(directory, model, config, "original")
             with patch("pipeline.models.als.AlternatingLeastSquares.fit", side_effect=AssertionError):
                 loaded = load_model(directory, self.train, model.name, config, "original", 1, 2)
-                self.assertEqual(expected, recommend(loaded, self.train, histories, 3, profiles))
+                self.assertEqual(expected, recommend(loaded, self.train, histories, 3))
             with self.assertRaises(ValueError):
                 load_model(directory, self.train, model.name, config, "other")

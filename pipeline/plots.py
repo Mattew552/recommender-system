@@ -12,18 +12,17 @@ MODEL_COLORS = {"TopPopular": "#2864a0", "ItemKNN": "#c66631", "ALS": "#198475"}
 
 def plot_users(dataset: str, n: int, windows: dict, output: Path) -> None:
     stages = {
-        "novel_positive_users": "Есть новый релевантный товар",
-        "users_with_train_history": "Есть история в train",
-        "users_with_positive_train_history": "Есть положительная история",
-        "users_with_profile": "Профиль в ядре или Fold-in",
-        "users_with_relevant_core_items": "Есть релевантный товар в ядре",
+        "raw": "Все авторы окна",
+        "warm": "Оба ID в матрице train",
+        "positive": "Есть положительный отзыв",
+        "novel": "Есть новый положительный товар",
     }
     fig = Figure(figsize=(10.5, 4.5), layout="constrained")
     FigureCanvasAgg(fig)
     ax = fig.subplots()
     for index, window in enumerate(windows):
         offset = (index - (len(windows) - 1) / 2) * 0.36
-        values = [windows[window][key] for key in stages]
+        values = [windows[window][key]["users"] for key in stages]
         bars = ax.barh(
             [i + offset for i in range(len(stages))], values, height=0.32,
             label=window, color=WINDOW_COLORS[window],
@@ -31,7 +30,7 @@ def plot_users(dataset: str, n: int, windows: dict, output: Path) -> None:
         ax.bar_label(bars, labels=[f"{value:,}".replace(",", " ") for value in values], padding=4)
     ax.set_yticks(range(len(stages)), stages.values())
     ax.invert_yaxis()
-    ax.set_xlim(0, 1.17 * max(1, *(window["novel_positive_users"] for window in windows.values())))
+    ax.set_xlim(0, 1.17 * max(1, *(window["raw"]["users"] for window in windows.values())))
     ax.set_xlabel("Пользователи")
     ax.set_title(f"{dataset} · доступность рекомендаций при n={n}", loc="left")
     ax.grid(axis="x", alpha=0.2)

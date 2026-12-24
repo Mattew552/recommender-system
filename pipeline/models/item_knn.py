@@ -78,7 +78,7 @@ class ItemKNN:
 
     def seeds(self, query: Query):
         if query.user_index is None:
-            return sorted(query.positive)
+            return ()
         x = self.bank.interactions
         start, stop = x.indptr[query.user_index : query.user_index + 2]
         return x.indices[start:stop]

@@ -118,7 +118,7 @@ class Trainer:
         raise ValueError(f"Неизвестный генератор {name}")
 
     def score(self, model: Model, valid: Evaluation) -> float:
-        ranking = recommend(model, self.train, valid.histories, 10, valid.profiles)
+        ranking = recommend(model, self.train, valid.histories, 10)
         return metrics(valid, ranking, 10)["all"]["ndcg"]
 
     def als_trial(self, trial: optuna.Trial, valid: Evaluation, search: Search) -> float:

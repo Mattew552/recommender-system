@@ -1,11 +1,10 @@
-"""Батчевый implicit ALS с восстановлением профилей за пределами ядра."""
+"""Батчевый implicit ALS на известных пользователях."""
 
 from dataclasses import dataclass
 from itertools import batched
 
 import numpy as np
 from implicit.cpu.als import AlternatingLeastSquares
-from scipy.sparse import csr_matrix
 from threadpoolctl import threadpool_limits
 
 from .common import Query, TrainingData
@@ -18,12 +17,6 @@ class ALSParams:
     iterations: int = 10
     seed: int = 42
     alpha: float = 1.0
-
-
-def binary_rows(rows: list[set[int]], columns: int) -> csr_matrix:
-    indptr = np.cumsum([0, *(len(row) for row in rows)], dtype=np.int32)
-    ids = np.fromiter((i for row in rows for i in sorted(row)), dtype=np.int32, count=int(indptr[-1]))
-    return csr_matrix((np.ones(len(ids), dtype=np.float32), ids, indptr), shape=(len(rows), columns))
 
 
 def top_items(scores: np.ndarray, seen: set[int], k: int) -> list[tuple[int, float]]:
@@ -59,12 +52,7 @@ class ALS:
         elif self.item_count:
             with threadpool_limits(limits=1, user_api="blas"):
                 def report(epoch, *_):
-                    # Отдельная оболочка без кеша YᵀY от предыдущей итерации.
-                    snapshot = ALS(
-                        train, params, threads, batch_size,
-                        factors=(self.model.user_factors, self.model.item_factors),
-                    )
-                    callback(snapshot, epoch + 1)
+                    callback(self, epoch + 1)
 
                 self.model.fit(
                     train.interactions, show_progress=False, callback=report if callback else None
@@ -74,22 +62,12 @@ class ALS:
         output: list[list[tuple[int, float]]] = [[] for _ in queries]
         eligible = (
             (idx, query) for idx, query in enumerate(queries)
-            if (query.user_index is not None or query.positive) and len(query.seen) < self.item_count
+            if query.user_index is not None and len(query.seen) < self.item_count
         )
         with threadpool_limits(limits=1, user_api="blas"):
             for batch in batched(eligible, self.batch_size):
                 indexes, users = zip(*batch)
-                # Для fold-in важны только положительные пары. Маска исключает все оценки.
-                vectors = np.empty((len(users), self.model.factors), dtype=np.float32)
-                missing = []
-                for i, user in enumerate(users):
-                    if user.user_index is None:
-                        missing.append(i)
-                    else:
-                        vectors[i] = self.model.user_factors[user.user_index]
-                if missing:
-                    likes = binary_rows([users[i].positive for i in missing], self.item_count)
-                    vectors[missing] = self.model.recalculate_user(np.arange(len(missing)), likes)
+                vectors = self.model.user_factors[[user.user_index for user in users]]
                 # В памяти только оценки одного батча, независимо от числа пользователей.
                 scores = vectors @ self.model.item_factors.T
                 for idx, user, row in zip(indexes, users, scores, strict=True):
