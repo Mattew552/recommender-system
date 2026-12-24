@@ -87,7 +87,7 @@ class SplitTests(TestCase):
         output = Path(self.enterContext(TemporaryDirectory()))
         events.write_parquet(output / "events.parquet")
         cutoffs, stats = split(output / "events.parquet", output)
-        self.assertEqual(cutoffs, dict(train_start=start, valid_start=valid, test_start=test, end=end))
+        self.assertEqual(cutoffs, {"train_start": start, "valid_start": valid, "test_start": test, "end": end})
         self.assertEqual(stats["events"].to_list(), [2, 2, 2])
         for i, name in enumerate(("train", "valid", "test")):
             actual = pl.read_parquet(output / f"{name}.parquet")

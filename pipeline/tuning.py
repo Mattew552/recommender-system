@@ -43,7 +43,7 @@ class Search:
         # Первое испытание воспроизводит исходную конфигурацию категории.
         initial = 32 if dataset == "Beauty_and_Personal_Care" else 16
         return [
-            dict(factors=f, alpha=a, regularization=r, iterations=10)
+            {"factors": f, "alpha": a, "regularization": r, "iterations": 10}
             for f, a, r in [(initial, 1.0, 0.1), (32, 20.0, 0.1), (64, 40.0, 0.05)]
             if f in self.factors
         ]

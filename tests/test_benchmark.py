@@ -205,9 +205,11 @@ class BenchmarkTests(TestCase):
             self.assertEqual(Path(error.exception.filename), snapshot)
         backup.rename(snapshot)
 
-        with patch.object(ALS, "rank", side_effect=RuntimeError("сбой ALS")):
-            with self.assertRaisesRegex(RuntimeError, "сбой ALS"):
-                run_benchmark(job, mode="test", threads=1)
+        with (
+            patch.object(ALS, "rank", side_effect=RuntimeError("сбой ALS")),
+            self.assertRaisesRegex(RuntimeError, "сбой ALS"),
+        ):
+            run_benchmark(job, mode="test", threads=1)
         self.assertFalse(list(out.rglob("test*")))
         self.assertFalse(list(job.artifacts.rglob("test*")))
 

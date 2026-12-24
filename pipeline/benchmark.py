@@ -24,6 +24,7 @@ from .tuning import DEFAULT_TRIALS, MODELS, Search, Trainer, export_trials, open
 
 DEFAULT_KS = (3, 5, 10, 15, 20, 25, 30)
 DEFAULT_CORE = 5
+DEFAULT_SEARCH = Search()
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -301,7 +302,7 @@ def run_validation(
 
 def run_benchmark(
     experiment: Experiment, *, model: str | None = None, mode: str = "tune",
-    ks: tuple[int, ...] | None = None, trials: int | None = None, search: Search = Search(),
+    ks: tuple[int, ...] | None = None, trials: int | None = None, search: Search = DEFAULT_SEARCH,
     threads: int = 8, batch_size: int = 64,
 ) -> Path:
     """tune, fit и load работают на valid. Только test читает отложенное окно."""

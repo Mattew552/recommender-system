@@ -58,9 +58,8 @@ class DownloadTests(TestCase):
             Response(b"abc", **{"Content-Length": "6", "ETag": '"v1"'}),
             URLError("connection lost"),
         ]
-        with patch.object(loader, "RETRIES_WITHOUT_PROGRESS", 1):
-            with self.assertRaises(URLError):
-                loader.download("Books", self.data)
+        with patch.object(loader, "RETRIES_WITHOUT_PROGRESS", 1), self.assertRaises(URLError):
+            loader.download("Books", self.data)
 
         self.assertFalse(self.target.exists())
         self.assertEqual(self.partial.read_bytes(), b"abc")

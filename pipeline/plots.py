@@ -1,5 +1,6 @@
 """Графики состава выборок и метрик генераторов."""
 
+import itertools
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -93,7 +94,7 @@ def review_timeline(samples: dict[str, dict]) -> Figure:
     dates = {}
     for idx, (label, sample) in enumerate(samples.items()):
         edges = [datetime.fromtimestamp(ms / 1000, UTC) for ms in sample["edges_ms"]]
-        midpoints = [a + (b - a) / 2 for a, b in zip(edges, edges[1:])]
+        midpoints = [a + (b - a) / 2 for a, b in itertools.pairwise(edges)]
         if idx == 0:
             ax.set_xticks(edges)
         ax.plot(midpoints, sample["monthly_reviews"], "o-", ms=5, label=label, clip_on=False)
