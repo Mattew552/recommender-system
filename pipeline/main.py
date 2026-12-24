@@ -33,7 +33,7 @@ def print_quality(dataset: str, report: dict[str, int]) -> None:
 
 
 def print_splits(dataset: str, cutoffs: dict[str, int], summary: pl.DataFrame) -> None:
-    print(f"{dataset}: границы valid, test и конец наблюдений (UTC)")
+    print(f"{dataset}: границы train, valid, test и конец наблюдений (UTC)")
     for name, timestamp in cutoffs.items():
         print(f"  {name} = {format_timestamp(timestamp)}")
     for row in summary.iter_rows(named=True):

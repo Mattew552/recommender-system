@@ -5,28 +5,36 @@ from tempfile import TemporaryDirectory
 
 import polars as pl
 
-WINDOW_MS = 14 * 86_400_000
+TRIM_MONTHS = 5
 SPLIT_NAMES = ("train", "valid", "test")
 
 
+def month_edges(last_timestamp: int) -> list[int]:
+    """37 границ UTC. Каждую отсчитываем от конца, без накопления сдвигов в феврале."""
+    end = pl.from_epoch(pl.lit(last_timestamp + 1), time_unit="ms").dt.offset_by(f"-{TRIM_MONTHS}mo")
+    offsets = pl.Series([f"-{months}mo" for months in range(36, -1, -1)])
+    return pl.select(end.dt.offset_by(offsets).dt.timestamp("ms")).to_series().to_list()
+
+
 def split_cutoffs(last_timestamp: int) -> dict[str, int]:
-    """Границы окон в миллисекундах UTC, правая граница исключается."""
-    end = last_timestamp + 1
-    return {"valid_start": end - 2 * WINDOW_MS, "test_start": end - WINDOW_MS, "end": end}
+    edges = month_edges(last_timestamp)
+    return {"train_start": edges[0], "valid_start": edges[24], "test_start": edges[30], "end": edges[36]}
 
 
 def split(events_path: Path, output_dir: Path) -> tuple[dict[str, int], pl.DataFrame]:
     """Записать три выборки после проверки и вернуть границы и статистику."""
     events = pl.scan_parquet(events_path)
     timestamp = pl.col("timestamp")
-    total, last_timestamp = events.select(pl.len(), timestamp.max()).collect().row(0)
+    last_timestamp = events.select(timestamp.max()).collect().item()
     if last_timestamp is None:
         raise ValueError(f"Нет событий с timestamp в {events_path}")
 
     cutoffs = split_cutoffs(last_timestamp)
     valid_start, test_start, end = cutoffs["valid_start"], cutoffs["test_start"], cutoffs["end"]
+    start = cutoffs["train_start"]
+    total = events.filter(timestamp.is_between(start, end, closed="left")).select(pl.len()).collect().item()
     conditions = {
-        "train": timestamp < valid_start,
+        "train": timestamp.is_between(start, valid_start, closed="left"),
         "valid": timestamp.is_between(valid_start, test_start, closed="left"),
         "test": timestamp.is_between(test_start, end, closed="left"),
     }

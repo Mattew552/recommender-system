@@ -1,16 +1,16 @@
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 import polars as pl
 
-from pipeline.split import split
+from pipeline.split import month_edges, split
 from pipeline.transform import transform
 
 FIRST_TIMESTAMP = 830_908_800_000  # 1996-05-01 UTC
 LAST_EXCLUDED_TIMESTAMP = 1_696_118_400_000  # 2023-10-01 UTC
-TWO_WEEKS_MS = 14 * 24 * 60 * 60 * 1_000
 
 
 class TransformTests(TestCase):
@@ -76,47 +76,24 @@ class TransformTests(TestCase):
 
 
 class SplitTests(TestCase):
-    def test_assigns_boundary_events_to_category_wide_windows(self):
-        end = 1_690_000_000_000
-        valid_start = end - 2 * TWO_WEEKS_MS
-        test_start = end - TWO_WEEKS_MS
-        events = pl.DataFrame(
-            {
-                "user_id": ["u1", "u2", "u2", "u1", "u2"],
-                "item_id": ["i"] * 5,
-                "rating": [5.0, 3.0, 4.0, 3.0, 4.0],
-                "timestamp": [end - 1, valid_start - 1, test_start, test_start - 1, valid_start],
-                "is_positive": [True, False, True, False, True],
-            }
-        )
+    def test_calendar_boundaries_and_trimmed_tail(self):
+        def ms(day):
+            return round(datetime.fromisoformat(day + "T12:34:56.789").replace(tzinfo=UTC).timestamp() * 1000)
 
-        with TemporaryDirectory() as directory:
-            output_dir = Path(directory)
-            events_path = output_dir / "events.parquet"
-            events.write_parquet(events_path)
-            cutoffs, stats = split(events_path, output_dir)
-
-            for name, timestamps in {
-                "train": [valid_start - 1],
-                "valid": [valid_start, test_start - 1],
-                "test": [test_start, end - 1],
-            }.items():
-                with self.subTest(split=name):
-                    actual = pl.read_parquet(output_dir / f"{name}.parquet")
-                    expected = events.filter(pl.col("timestamp").is_in(timestamps))
-                    self.assertCountEqual(actual.rows(), expected.rows())
-
-        self.assertEqual(
-            cutoffs, {"valid_start": valid_start, "test_start": test_start, "end": end}
-        )
-        self.assertEqual(
-            stats.rows(),
-            [
-                ("train", 1, 0, valid_start - 1, valid_start - 1),
-                ("valid", 2, 1, valid_start, test_start - 1),
-                ("test", 2, 2, test_start, end - 1),
-            ],
-        )
+        last = ms("2023-09-13") - 1
+        start, valid, test, end = map(ms, ["2020-04-13", "2022-04-13", "2022-10-13", "2023-04-13"])
+        timestamps = [start - 1, start, valid - 1, valid, test - 1, test, end - 1, end, last]
+        events = pl.DataFrame({"timestamp": timestamps, "is_positive": True})
+        output = Path(self.enterContext(TemporaryDirectory()))
+        events.write_parquet(output / "events.parquet")
+        cutoffs, stats = split(output / "events.parquet", output)
+        self.assertEqual(cutoffs, dict(train_start=start, valid_start=valid, test_start=test, end=end))
+        self.assertEqual(stats["events"].to_list(), [2, 2, 2])
+        for i, name in enumerate(("train", "valid", "test")):
+            actual = pl.read_parquet(output / f"{name}.parquet")
+            self.assertEqual(actual["timestamp"].to_list(), timestamps[1 + 2*i:3 + 2*i])
+        edges = month_edges(ms("2024-08-31") - 1)
+        self.assertEqual(edges[-3:], [ms("2024-01-31"), ms("2024-02-29"), ms("2024-03-31")])
 
     def test_leaves_published_outputs_intact_when_a_split_is_empty(self):
         with TemporaryDirectory() as directory:
