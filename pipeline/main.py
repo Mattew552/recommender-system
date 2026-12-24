@@ -91,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("transform", "Очистить локальные отзывы"),
         ("split", "Разделить готовый events.parquet"),
         ("run", "Очистить локальные отзывы и разделить события"),
-        ("core", "Построить n-core из train.parquet"),
+        ("core", "Отобрать пользователей и товары по числу отзывов в train"),
         ("benchmark", "Подобрать настройки на valid и оценить модели"),
         ("report", "Построить диагностику пользователей и графики benchmark"),
     ):
@@ -122,10 +122,9 @@ def main() -> None:
         elif args.command == "core":
             core_dir = output_dir / "core" / f"n{args.n_core}"
             report = build_core(output_dir / "train.parquet", core_dir, args.n_core)
-            print(f"{args.dataset}, n={args.n_core}: {report['iterations']} раундов удаления")
-            for label, key in (("До", "before"), ("После", "after")):
-                sizes = report[key]
-                print(f"{label}: пользователей {sizes['users']}, товаров {sizes['items']}, пар {sizes['pairs']}")
+            print(f"{args.dataset}, n={args.n_core}, один проход по частотам train")
+            for key in ("before", "eligible_ids", "joined", "positive", "after"):
+                print(key, report[key])
             if report["status"] != "ok":
                 print("Ядро пустое." if report["status"] == "empty" else "Ядро очень маленькое.")
         elif args.command in {"benchmark", "report"}:

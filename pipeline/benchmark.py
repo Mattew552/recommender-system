@@ -24,7 +24,7 @@ from .report import user_funnel
 from .tuning import DEFAULT_TRIALS, MODELS, Search, Trainer, export_trials, open_study
 
 DEFAULT_KS = (3, 5, 10, 15, 20, 25, 30)
-DEFAULT_CORE = 4
+DEFAULT_CORE = 5
 ROOT = Path(__file__).resolve().parents[1]
 
 

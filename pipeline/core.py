@@ -1,4 +1,4 @@
-"""Итеративное построение n-core из положительных пар train."""
+"""Однократный отбор по частотам отзывов в train и построение бинарной матрицы."""
 
 import hashlib
 import json
@@ -15,55 +15,46 @@ def file_hash(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def pair_counts(pairs: pl.DataFrame) -> dict[str, int]:
-    if pairs.is_empty():
-        return {"users": 0, "items": 0, "pairs": 0}
-    users, items = pairs.select(pl.col(*PAIR_COLUMNS).n_unique()).row(0)
-    return {"users": users, "items": items, "pairs": pairs.height}
+def counts(frame: pl.DataFrame) -> dict[str, int]:
+    users, items = frame.select(pl.col(*PAIR_COLUMNS).n_unique()).row(0)
+    return {"users": users, "items": items, "rows": frame.height}
 
 
-def peel_core(pairs: pl.DataFrame, n: int) -> tuple[pl.DataFrame, int]:
-    """Удалять обе группы вершин малой степени за один раунд."""
-    if n < 1:
-        raise ValueError("n должно быть положительным")
-    iterations = 0
-
-    while not pairs.is_empty():
-        remaining = pairs.filter(
-            (pl.len().over("user_id") >= n) & (pl.len().over("item_id") >= n)
-        )
-        if remaining.height == pairs.height:
-            break
-        pairs = remaining
-        iterations += 1
-
-    return pairs, iterations
+def known_ids(frame: pl.DataFrame, users, items) -> pl.DataFrame:
+    """Проверяем принадлежность ID по отдельности, чтобы сохранить новые пары."""
+    return frame.filter(
+        pl.col("user_id").is_in(pl.Series("users", users, dtype=pl.String).implode()),
+        pl.col("item_id").is_in(pl.Series("items", items, dtype=pl.String).implode()),
+    )
 
 
 def build_core(train_path: Path, output_dir: Path, n: int) -> dict:
     if n < 1:
         raise ValueError("n должно быть положительным")
     train_hash = file_hash(train_path)
-    positive_pairs = (
-        pl.scan_parquet(train_path)
-        .filter(pl.col("is_positive"))
-        .select(PAIR_COLUMNS)
-        .unique()
-        .collect(engine="streaming")
-    )
-    before = pair_counts(positive_pairs)
-    core, iterations = peel_core(positive_pairs, n)
-    del positive_pairs
-    after = pair_counts(core)
+    train = pl.read_parquet(train_path, columns=[*PAIR_COLUMNS, "is_positive"])
+    # Оба порога считаем на одном полном train, включая повторные и низкие оценки.
+    users, items = [
+        train.group_by(key).len().filter(pl.col("len") >= n)[key]
+        for key in PAIR_COLUMNS
+    ]
+    joined = known_ids(train, users, items)
+    positives = joined.filter(pl.col("is_positive"))
+    core = positives.select(PAIR_COLUMNS).unique()
+    after = counts(core)
+    after["pairs"] = after.pop("rows")
     status = "empty" if not after["pairs"] else "ok"
     if status == "ok" and (min(after["users"], after["items"]) < 100 or after["pairs"] < 1000):
         status = "small"
 
     report = {
         "n": n,
-        "before": before,
+        "filter": "single_pass_all_reviews",
+        "before": counts(train),
+        "eligible_ids": {"users": len(users), "items": len(items)},
+        "joined": counts(joined),
+        "positive": counts(positives),
         "after": after,
-        "iterations": iterations,
         "status": status,
         "train_sha256": train_hash,
     }
