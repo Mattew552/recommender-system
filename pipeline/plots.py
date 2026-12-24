@@ -1,13 +1,17 @@
 """Графики состава выборок и метрик генераторов."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
+import polars as pl
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.dates import DateFormatter
 from matplotlib.figure import Figure
 from matplotlib.ticker import FuncFormatter
 
 WINDOW_COLORS = {"valid": "#2864a0", "test": "#c66631"}
-MODEL_COLORS = {"TopPopular": "#2864a0", "ItemKNN": "#c66631", "ALS": "#198475"}
+MODEL_COLORS = {"ALS": "C0", "ItemKNN": "C1", "TopPopular": "C2"}
+LABELS = {"Beauty_and_Personal_Care": "Beauty", "Books": "Books", "Toys_and_Games": "Toys"}
 
 
 def plot_users(dataset: str, n: int, windows: dict, output: Path) -> None:
@@ -40,91 +44,81 @@ def plot_users(dataset: str, n: int, windows: dict, output: Path) -> None:
     fig.savefig(output, dpi=180)
 
 
-def plot_metrics(dataset: str, n: int, reports: dict[str, list[dict]], output: Path) -> None:
-    fig = Figure(figsize=(18, 4 * len(reports)), layout="constrained")
-    FigureCanvasAgg(fig)
-    axes = fig.subplots(len(reports), 3, sharex="col", sharey="col", squeeze=False)
-    maxima = [0.0, 0.0, 0.0]
-    for row, window in enumerate(reports):
-        models = reports[window]
-        ks = [report["k"] for report in models[0]["metrics"]]
-        for col, key in enumerate(("recall", "ndcg", "coverage")):
-            ax = axes[row, col]
-            width = 0.74 / len(models)
-            for position, model in enumerate(models):
-                values = [
-                    report[key]
-                    for report in model["metrics"]
-                ]
-                labels = ["н/д" if value is None else f"{100 * value:.3g}" for value in values]
-                bars = ax.bar(
-                    [i - 0.37 + width * (position + 0.5) for i in range(len(ks))],
-                    [100 * value if value is not None else 0 for value in values],
-                    width * 0.9, label=model["model"], color=MODEL_COLORS[model["model"]],
-                )
-                maxima[col] = max(maxima[col], *(100 * (value or 0) for value in values))
-                ax.bar_label(bars, labels=labels, padding=3, fontsize=7.5, rotation=90)
-            ax.set_xticks(range(len(ks)), [f"K={k}" for k in ks])
-            ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
-            ax.grid(axis="y", alpha=0.2)
-            ax.set_axisbelow(True)
-            ax.spines[["top", "right"]].set_visible(False)
-            if row == 0:
-                ax.set_title({"recall": "Recall", "ndcg": "NDCG", "coverage": "Coverage"}[key])
-            if col == 0:
-                ax.set_ylabel(f"{window}, %")
-    for col, maximum in enumerate(maxima):
-        axes[0, col].set_ylim(0, 1.24 * maximum if maximum else 1)
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="outside lower center", ncols=3, frameon=False)
-    fig.suptitle(f"{dataset} · n={n} · все оцениваемые пользователи")
-    fig.savefig(output, dpi=180)
-
-
-def ranking_curves(frame):
-    """По строке на категорию и по столбцу на генератор. Значения в CSV заданы в долях."""
+def ranking_curves(frame: pl.DataFrame) -> Figure:
+    """У строки одна шкала. Столбцы сравнивают категории либо окна одной категории."""
     import matplotlib.pyplot as plt
 
-    datasets = frame["dataset"].unique(maintain_order=True).to_list()
-    names = [name for name in ("ALS", "ItemKNN", "TopPopular") if name in frame["model"]]
-    grid = len(names) > 1
-    rows, cols = (len(datasets), len(names)) if grid else (1, len(datasets))
-    fig, axes = plt.subplots(rows, cols, figsize=(5 * cols, rows * 2.85 + 1.65), squeeze=False)
-    fig.subplots_adjust(left=.085, right=.985, bottom=.16 if grid else .25, top=.86 if grid else .71,
-                        wspace=.29, hspace=.45)
-    colors = ("#1967bf", "#cc5906", "#008268")
-    for i, ds in enumerate(datasets):
-        label = ds.replace("_and_", " & ").replace("_", " ")
-        for j, model in enumerate(names):
-            ax = axes[i, j] if grid else axes[0, i]
-            part = frame.filter((frame["dataset"] == ds) & (frame["model"] == model)).sort("k")
-            ks = part["k"].to_list()
-            for metric, marker, color in zip(("Recall", "NDCG", "Coverage"), "os^", colors, strict=True):
-                values = part[metric.lower()].to_list()
-                ax.plot(ks, values, color=color, lw=2.2, marker=marker, markersize=6,
-                        markeredgecolor="white", markeredgewidth=.6, label=metric + "@K")
-            if not grid or i == 0:
-                ax.set_title(model if grid else label, fontsize=13, weight="bold", color="#17324a", pad=10)
-            if grid and j == 0:
-                ax.set_ylabel(label, labelpad=10, fontsize=11, weight="bold", color="#17324a")
-            if len(ks) <= 10:
-                ax.set_xticks(ks)
-            ymax = max(max(part[key]) or 0 for key in ("recall", "ndcg", "coverage"))
-            ax.set_ylim(-.045 * ymax, ymax * 1.12 if ymax else .01)
-            ax.yaxis.set_major_formatter(FuncFormatter(lambda y, _: f"{100*y:.3g}%".replace(".", ",")))
-            ax.tick_params(length=0, pad=5, labelsize=10, colors="#435972")
-            ax.spines[:].set_visible(False)
-            ax.grid(axis="y", color="#dce5ed")
+    groups = frame.partition_by(["dataset", "window"], maintain_order=True)
+    windows = frame["window"].unique(maintain_order=True).to_list()
+    models = [name for name in MODEL_COLORS if name in frame["model"]]
+    ks = sorted(frame["k"].unique())
+    fig, axes = plt.subplots(
+        3, len(groups), figsize=(max(6, 4.65 * len(groups)), 9.8),
+        sharey="row", layout="constrained", squeeze=False,
+    )
+    for col, group in enumerate(groups):
+        dataset, window = group.select("dataset", "window").row(0)
+        title = LABELS.get(dataset, dataset)
+        axes[0, col].set_title(title if len(windows) == 1 else f"{title} · {window}")
+        for row, metric in enumerate(("NDCG", "Recall", "Coverage")):
+            ax = axes[row, col]
+            for name in models:
+                part = group.filter(pl.col("model") == name).sort("k")
+                if part["k"].to_list() != ks:
+                    raise ValueError("Для сравнения нужны одни и те же модели и K")
+                ax.plot(ks, part[metric.lower()], "o-", color=MODEL_COLORS[name], label=name, ms=5)
+            if col == 0:
+                ax.set_ylabel(metric + "@K")
+            if row == 2:
+                ax.set_xlabel("K")
+            ax.set_xticks(ks)
+            ax.grid(axis="y", alpha=.35)
             ax.set_axisbelow(True)
-    title = "Метрики генераторов" if grid else names[0]
-    fig.text(.028, .951 if grid else .90,
-             f"{title}   ·   {frame['window'][0]}   ·   {frame['n'][0]}-core",
-             fontsize=18, weight="bold", color="#17324a")
+    for row in axes:
+        maximum = max(line.get_ydata().max() for ax in row for line in ax.lines)
+        row[0].set_ylim((-.03 * maximum, 1.07 * maximum) if maximum else (0, 1))
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper right", bbox_to_anchor=(.99, .986),
-               ncols=3, frameon=False, fontsize=11)
-    fig.text(.03, .04, "K — число первых товаров в выдаче. У каждой панели своя вертикальная шкала.",
-             color="#435972", fontsize=11)
+    fig.legend(handles, labels, loc="outside lower center", ncols=len(models))
+    fig.suptitle("Метрики ранжирования · " + " / ".join(windows), fontsize=15)
+    return fig
+
+
+def review_timeline(samples: dict[str, dict]) -> Figure:
+    """Объём отзывов по месяцам среди пользователей и товаров с положительной историей."""
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(15, 7))
+    fig.subplots_adjust(left=.075, right=.95, top=.79, bottom=.18)
+    fig.suptitle("Отзывы пользователей о товарах после отбора по train", fontsize=16)
+    dates = {}
+    for idx, (label, sample) in enumerate(samples.items()):
+        edges = [datetime.fromtimestamp(ms / 1000, UTC) for ms in sample["edges_ms"]]
+        midpoints = [a + (b - a) / 2 for a, b in zip(edges, edges[1:])]
+        if idx == 0:
+            ax.set_xticks(edges)
+        ax.plot(midpoints, sample["monthly_reviews"], "o-", ms=5, label=label, clip_on=False)
+        dates[label] = [edges[i] for i in (0, 24, 30, 36)]
+        for date in dates[label]:
+            ax.axvline(date, color="0.35", ls="--", lw=.9, zorder=1)
+    # Границы категорий различаются на несколько часов. Закраска показывает первую категорию.
+    start, valid, test, end = next(iter(dates.values()))
+    ax.axvspan(valid, test, color="tab:green", alpha=.09)
+    ax.axvspan(test, end, color="tab:orange", alpha=.09)
+    for a, b, name in [(start, valid, "Train"), (valid, test, "Valid"), (test, end, "Test")]:
+        ax.text(a + (b - a) / 2, .94, name, transform=ax.get_xaxis_transform(), ha="center")
+    columns = ["Категория", "Начало train", "Начало valid", "Начало test", "Конец test"]
+    rows = [[key, *(d.strftime("%d.%m.%Y") for d in bounds)] for key, bounds in dates.items()]
+    header = ax.table(cellText=rows, colLabels=columns, cellLoc="center", edges="open",
+                      bbox=(.24, 1.02, .76, .19))
+    header.set_fontsize(10)
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.01))
+    ax.xaxis.set_major_formatter(DateFormatter("%m.%Y", tz=UTC))
+    ax.tick_params(axis="x", labelrotation=55, labelsize=9)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:,.0f}".replace(",", " ")))
+    ax.set(xlabel="Границы месячных интервалов (UTC)", ylabel="Количество отзывов")
+    ax.set_ylim(0, ax.get_ylim()[1] * 1.12)
+    ax.margins(x=.005)
+    ax.grid(alpha=.22)
     return fig
 
 

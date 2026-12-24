@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import polars as pl
 
 from .core import file_hash
-from .plots import plot_metrics, plot_users
+from .plots import plot_users, ranking_curves
 
 
 def read_model_result(folder: Path, window: str) -> tuple[dict, pl.DataFrame]:
@@ -69,21 +69,22 @@ def read_results(directory: Path, window: str = "valid") -> pl.DataFrame:
 
 
 def build_report(directory: Path, output: Path, include_test: bool = False) -> Path:
-    windows, reports = {}, {}
+    import matplotlib.pyplot as plt
+
+    windows, reports = {}, []
     for window in (("valid", "test") if include_test else ("valid",)):
         frame = read_results(directory, window)
         stats = directory / f"{window}_users.json"
         windows[window] = json.loads(stats.read_text(encoding="utf-8"))
-        reports[window] = [
-            {"model": group["model"][0], "metrics": group.to_dicts()}
-            for group in frame.partition_by("model", maintain_order=True)
-        ]
+        reports.append(frame)
     dataset, n = frame.select("dataset", "n").row(0)
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output) as temp_dir:
         work = Path(temp_dir)
         plot_users(dataset, n, windows, work / "users.png")
-        plot_metrics(dataset, n, reports, work / "metrics.png")
+        figure = ranking_curves(pl.concat(reports, how="vertical_relaxed"))
+        figure.savefig(work / "metrics.png", dpi=180)
+        plt.close(figure)
         for file in work.iterdir():
             file.replace(output / file.name)
     return output
